@@ -1,0 +1,332 @@
+// The 3D universe on vishwa.cc: galaxy, planet, ring and visitor stars.
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.min.js';
+THREE.ColorManagement.enabled = false;
+const BALL_V = `
+varying vec3 vP,vN,vE;
+void main(){vP=position;vN=normalize(normalMatrix*normal);vec4 m=modelViewMatrix*vec4(position,1.);vE=normalize(-m.xyz);gl_Position=projectionMatrix*m;}
+`;
+const PLANET_F = `
+float h3(vec3 p){p=fract(p*.3183099+.1);p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
+float ns(vec3 x){vec3 i=floor(x),f=fract(x);f=f*f*(3.-2.*f);
+return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x),mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x),mix(h3(i+vec3(0,1,1)),h3(i+vec3(1,1,1)),f.x),f.y),f.z);}
+float fbm(vec3 p){float s=0.,a=.5;for(int i=0;i<4;i++){s+=a*ns(p);p=p*2.03+7.1;a*=.5;}return s;}
+
+uniform float t;varying vec3 vP,vN,vE;
+void main(){
+  float spin=t*.03;vec3 p=vec3(vP.x*cos(spin)-vP.z*sin(spin),vP.y,vP.x*sin(spin)+vP.z*cos(spin));
+  float w=fbm(p*vec3(2.,5.,2.)+vec3(t*.02,0.,0.));
+  float band=sin((p.y+(w-.5)*.22)*15.)*.5+.5;
+  float fine=fbm(p*vec3(3.,26.,3.)+w*3.);
+  vec3 c=mix(vec3(.80,.22,.15),vec3(1.,.47,.34),band);
+  c=mix(c,vec3(1.,.78,.66),smoothstep(.45,.8,fine)*.65);
+  float storm=length((p-normalize(vec3(.55,-.32,.77)))*vec3(1.,1.9,1.));
+  c=mix(c,vec3(1.,.87,.78),smoothstep(.27,.1,storm+(w-.5)*.12)*.85);
+  vec3 L=normalize(vec3(-.62,.5,.6));
+  float d=smoothstep(-.18,.95,dot(vN,L));
+  float rim=pow(1.-max(dot(vN,vE),0.),3.);
+  gl_FragColor=vec4(c*(.05+1.08*d)+vec3(1.,.55,.4)*rim*(.12+d*.7),1.);
+}
+`;
+const AIR_F = `
+varying vec3 vP,vN,vE;
+void main(){float k=pow(max(dot(-vN,vE),0.),2.6)*2.2;float d=smoothstep(-.5,.8,dot(vN,normalize(vec3(-.62,.5,.6))));gl_FragColor=vec4(vec3(1.,.45,.32)*k*(.2+d),1.);}
+`;
+const RING_V = `
+attribute vec3 o;attribute vec3 c;uniform float t,S;varying vec3 vC;varying float vA;
+void main(){
+  float r=o.x,th=o.y-t*.3*pow(r,-1.5);
+  vec3 p=vec3(cos(th)*r,(o.z-.5)*.02,sin(th)*r);
+  vec4 m=modelViewMatrix*vec4(p,1.);vec3 q=m.xyz-(modelViewMatrix*vec4(0.,0.,0.,1.)).xyz;
+  vec3 L=normalize(vec3(-.62,.5,.6));float d=dot(q,L);
+  float shade=d<0.&&length(q-L*d)<1.?.12:1.;
+  vC=c*shade;float px=(.008+.016*fract(o.z*7.3))*S/-m.z;vA=min(1.,px);
+  gl_PointSize=max(px,1.);gl_Position=projectionMatrix*m;}
+`;
+const DOT_F = `
+varying vec3 vC;varying float vA;
+void main(){float d=length(gl_PointCoord-.5);if(d>.5)discard;gl_FragColor=vec4(vC,vA*smoothstep(.5,.2,d));}
+`;
+const GAL_V = `
+attribute vec4 o;attribute vec3 c;uniform float t,S;varying vec3 vC;varying float vA;
+void main(){
+  // density waves: every star follows an ellipse, and each ellipse is turned a little more than the last
+  float r=o.x,th=o.y+t*.55/r,k=r*.062;
+  vec2 e=vec2(cos(th)*r,sin(th)*r*.78);
+  vec3 p=vec3(e.x*cos(k)-e.y*sin(k),o.z,e.x*sin(k)+e.y*cos(k));
+  vec4 m=modelViewMatrix*vec4(p,1.);float px=o.w*S/-m.z;
+  vC=c;vA=(o.w>1.?.045+.1*smoothstep(40.,150.,-m.z):.95*max(min(1.,px),.55))*smoothstep(2.,9.,-m.z);
+  gl_PointSize=clamp(px,2.,o.w>1.?260.:7.);gl_Position=projectionMatrix*m;}
+`;
+const GLOW_F = `
+varying vec3 vC;varying float vA;
+void main(){float d=length(gl_PointCoord-.5)*2.;float g=max(0.,1.-d);gl_FragColor=vec4(vC*vA*g*g,1.);}
+`;
+const STAR_V = `
+attribute vec3 c;attribute vec4 o;uniform float t,S,D;varying vec3 vC;varying vec4 vO;varying float vK;
+void main(){vec4 m=modelViewMatrix*vec4(position,1.);vC=c;vO=o;vK=.82+.18*sin(t*2.+o.z);
+  gl_PointSize=clamp(o.w*S/-m.z,34.*D,300.*D);gl_Position=projectionMatrix*m;}
+`;
+const STAR_F = `
+varying vec3 vC;varying vec4 vO;varying float vK;
+void main(){vec2 q=(gl_PointCoord-.5)*2.;float d=length(q);if(d>1.)discard;
+  float an=atan(q.y,q.x)+vO.y;float fade=1.-d;
+  float ray=pow(abs(cos(an*vO.x*.5)),36.)*fade*fade*.95;
+  float g=exp(-d*d*42.)*1.7+exp(-d*7.)*.75;
+  gl_FragColor=vec4(vC*(g*fade+ray*vK)+vec3(1.)*exp(-d*d*150.),1.);}
+`;
+const SUN_F = `
+float h3(vec3 p){p=fract(p*.3183099+.1);p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
+float ns(vec3 x){vec3 i=floor(x),f=fract(x);f=f*f*(3.-2.*f);
+return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x),mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x),mix(h3(i+vec3(0,1,1)),h3(i+vec3(1,1,1)),f.x),f.y),f.z);}
+float fbm(vec3 p){float s=0.,a=.5;for(int i=0;i<4;i++){s+=a*ns(p);p=p*2.03+7.1;a*=.5;}return s;}
+
+uniform float t;uniform vec3 col;varying vec3 vP,vN,vE;
+void main(){vec3 p=normalize(vP);
+  float n=fbm(p*4.+vec3(0.,t*.12,t*.07)),m=fbm(p*9.+n*3.-t*.1);
+  float f=max(dot(vN,vE),0.);
+  vec3 c=mix(col*vec3(.95,.55,.4),col*1.2,smoothstep(.2,.62,n));c=mix(c,vec3(1.),smoothstep(.42,.75,m)*.85);
+  gl_FragColor=vec4(c*(.75+.4*f)+col*pow(1.-f,2.)*.8,1.);}
+`;
+const HALO_V = `
+varying vec2 q;void main(){q=uv*2.-1.;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}
+`;
+const HALO_F = `
+uniform float t;uniform vec3 col;varying vec2 q;
+void main(){float d=length(q),a=atan(q.y,q.x);float f=.8+.12*sin(a*7.+t*.6)+.08*sin(a*13.-t*.9);
+  float g=pow(max(0.,1.-d),2.4)*1.5*f;gl_FragColor=vec4(col*g,1.);}
+`;
+export function start({ host, spec, label, still, pick, lost }) {
+  const small = Math.min(innerWidth, innerHeight) < 600;
+  const el = document.createElement('section');
+  el.className = 'uni';
+  el.setAttribute('aria-label', 'Simulated universe of visitor stars. Arrow keys turn it, plus and minus zoom.');
+  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+  renderer.setClearColor(0x031b1b);
+  let ratio = Math.min(devicePixelRatio || 1, small ? 1.75 : 2);
+  const tags = document.createElement('canvas'), pen = tags.getContext('2d');
+  el.append(renderer.domElement, tags);
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(45, 1, 0.02, 900);
+  const t = { value: 0 }, S = { value: 1 }, D = { value: ratio };
+  let seed = 11;
+  const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  const mat = (vertexShader, fragmentShader, more = {}) => new THREE.ShaderMaterial({ vertexShader, fragmentShader, uniforms: { t, S, D, ...(more.uniforms || {}) }, transparent: !!more.glow, depthWrite: !more.glow, blending: more.glow === 'add' ? THREE.AdditiveBlending : THREE.NormalBlending, side: more.side || THREE.FrontSide });
+  const cloud = (attrs, material) => {
+    const g = new THREE.BufferGeometry(), n = attrs.o.length / attrs.size;
+    g.setAttribute('position', new THREE.BufferAttribute(attrs.position || new Float32Array(n * 3), 3));
+    g.setAttribute('o', new THREE.BufferAttribute(new Float32Array(attrs.o), attrs.size));
+    g.setAttribute('c', new THREE.BufferAttribute(new Float32Array(attrs.c), 3));
+    const p = new THREE.Points(g, material);
+    p.frustumCulled = false;
+    return p;
+  };
+
+  // planet, air and ring
+  const world = new THREE.Group();
+  world.rotation.set(0.12, 0, -0.32);
+  scene.add(world);
+  const ball = new THREE.SphereGeometry(1, 72, 54);
+  world.add(new THREE.Mesh(ball, mat(BALL_V, PLANET_F)));
+  const air = new THREE.Mesh(ball, mat(BALL_V, AIR_F, { glow: 'add', side: THREE.BackSide }));
+  air.scale.setScalar(1.13);
+  world.add(air);
+  const ringO = [], ringC = [], tones = [[0.5, 0.84, 0.76], [0.36, 0.68, 0.62], [1, 0.86, 0.81], [0.72, 0.93, 0.87]];
+  while (ringO.length < (small ? 9000 : 16000) * 3) {
+    const r = 1.42 + rnd() * 1.08;
+    if ((r > 1.93 && r < 2.0) || (r > 2.27 && r < 2.3) || rnd() < 0.35 + 0.3 * Math.sin(r * 46)) continue;
+    const c = r > 2.3 ? tones[2] : tones[Math.floor(rnd() * 4)], l = 0.7 + rnd() * 0.4;
+    ringO.push(r, rnd() * 6.2832, rnd());
+    ringC.push(c[0] * l, c[1] * l, c[2] * l);
+  }
+  world.add(cloud({ o: ringO, c: ringC, size: 3 }, mat(RING_V, DOT_F, { glow: 'mix' })));
+
+  // galaxy
+  const galO = [], galC = [], hues = [[0.5, 0.84, 0.76], [1, 0.86, 0.81], [1, 0.52, 0.4], [0.55, 0.78, 1]];
+  const count = small ? 16000 : 34000;
+  for (let i = 0; i < count; i++) {
+    const soft = i < 420, r = 17 + Math.pow(rnd(), 1.5) * 105;
+    const near = 1 - (r - 17) / 105, c = hues[rnd() < near * 0.6 ? (rnd() < 0.5 ? 1 : 2) : (rnd() < 0.6 ? 0 : 3)], l = 0.45 + rnd() * 0.55;
+    galO.push(r, rnd() * 6.2832, (rnd() + rnd() + rnd() - 1.5) * (1.4 + near * 5), soft ? 12 + rnd() * 16 : 0.1 + Math.pow(rnd(), 6) * 0.45);
+    galC.push(c[0] * l, c[1] * l, c[2] * l);
+  }
+  const galaxy = cloud({ o: galO, c: galC, size: 4 }, mat(GAL_V, GLOW_F, { glow: 'add' }));
+  galaxy.rotation.set(0.42, 0, 0.2);
+  scene.add(galaxy);
+  // far background
+  const far = [];
+  for (let i = 0; i < 2200; i++) { const v = new THREE.Vector3(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).normalize().multiplyScalar(420 + rnd() * 200); far.push(v.x, v.y, v.z); }
+  const farG = new THREE.BufferGeometry();
+  farG.setAttribute('position', new THREE.Float32BufferAttribute(far, 3));
+  scene.add(new THREE.Points(farG, new THREE.PointsMaterial({ color: 0x9fb8b2, size: 1.3, sizeAttenuation: false })));
+
+  // visitor stars, on Kepler orbits
+  let stars = [], mine = 0, points = null;
+  const starMat = mat(STAR_V, STAR_F, { glow: 'add' });
+  const col = { value: new THREE.Color(1, 1, 1) };
+  const sun = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 36), mat(BALL_V, SUN_F, { uniforms: { col } }));
+  sun.visible = false;
+  scene.add(sun);
+  const halo = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat(HALO_V, HALO_F, { glow: 'add', uniforms: { col } }));
+  halo.visible = false;
+  scene.add(halo);
+  const colour = s => new THREE.Color(s.col.replace(/ /g, ','));
+  const orbit = n => {
+    let k = (n * 69621 + 5) % 2147483647;
+    const r = () => (k = k * 16807 % 2147483647) / 2147483647;
+    r(); r(); r();
+    const a = 3.3 + 0.52 * Math.sqrt(n) + r() * 0.5;
+    return { a, e: r() * 0.22, inc: (r() - 0.5) * 0.9, node: r() * 6.2832, w: r() * 6.2832, m: n * 2.39996, rate: 0.42 * Math.pow(a, -1.5) };
+  };
+  const locate = (s, time) => {
+    const o = s.o, M = (o.m + time * o.rate) % 6.283185;
+    let E = M;
+    for (let i = 0; i < 4; i++) E -= (E - o.e * Math.sin(E) - M) / (1 - o.e * Math.cos(E));
+    const x = o.a * (Math.cos(E) - o.e), y = o.a * Math.sqrt(1 - o.e * o.e) * Math.sin(E);
+    const u = x * Math.cos(o.w) - y * Math.sin(o.w), v = x * Math.sin(o.w) + y * Math.cos(o.w), q = v * Math.cos(o.inc);
+    return s.p.set(u * Math.cos(o.node) - q * Math.sin(o.node), v * Math.sin(o.inc), u * Math.sin(o.node) + q * Math.cos(o.node));
+  };
+  const set = (list, me) => {
+    mine = me || 0;
+    stars = list.map(r => ({ n: r.n, name: label(r), s: spec(r.n), o: orbit(r.n), p: new THREE.Vector3(), at: null }));
+    if (points) { scene.remove(points); points.geometry.dispose(); }
+    const o = [], c = [];
+    for (const s of stars) { const k = colour(s.s); o.push(s.s.p, s.s.rot, s.s.ph, 0.055 * s.s.size + 0.25); c.push(k.r, k.g, k.b); }
+    points = cloud({ o, c, size: 4 }, starMat);
+    scene.add(points);
+  };
+
+  // camera
+  let inMap = false, focus = null, speed = still ? 0 : 1, w = 1, h = 1, seen = true;
+  const now = { yaw: 0.5, pitch: 0.3, dist: 26, sx: 0, sy: 0 }, goal = { yaw: 0.5, pitch: 0.3, dist: 8, sx: 0, sy: 0 };
+  const target = new THREE.Vector3(), prev = new THREE.Vector3(), zero = new THREE.Vector3();
+  const frameHero = () => { const tall = h > w; goal.dist = tall ? 10.5 : 7.6; goal.sx = tall ? 0 : -0.19; goal.sy = tall ? -0.2 : -0.05; goal.pitch = 0.3; };
+  const resize = () => {
+    w = el.clientWidth || 1; h = el.clientHeight || 1;
+    renderer.setPixelRatio(ratio); renderer.setSize(w, h, false);
+    D.value = ratio; S.value = h * ratio / (2 * Math.tan(Math.PI / 8));
+    const d = Math.min(devicePixelRatio || 1, 2);
+    tags.width = w * d; tags.height = h * d; pen.setTransform(d, 0, 0, d, 0, 0);
+    camera.aspect = w / h;
+    if (!inMap) frameHero();
+  };
+  const mount = (parent, isMap) => {
+    parent.prepend(el);
+    inMap = isMap; focus = null; el.tabIndex = isMap ? 0 : -1;
+    if (isMap) { goal.sx = goal.sy = 0; goal.dist = 13; goal.pitch = 0.42; }
+    resize();
+    if (isMap) el.focus({ preventScroll: true });
+  };
+  const limit = d => Math.min(230, Math.max(focus ? 0.42 : 1.7, d));
+  const zoom = f => { if (focus && goal.dist * f > 5) { focus = null; goal.dist = Math.max(goal.dist * f, 7); } else goal.dist = limit(goal.dist * f); if (f > 1 && goal.dist > 40) goal.pitch += (1.15 - goal.pitch) * 0.4; };
+  const fly = n => { const s = stars.find(s => s.n === n); if (!s) return; focus = s; prev.copy(locate(s, t.value)); goal.dist = h > w ? 1.6 : 1.15; goal.pitch = 0.18; };
+
+  const v = new THREE.Vector3(), ray = new THREE.Vector3();
+  const hi = host.querySelector('.hi');
+  const drawTags = () => {
+    pen.clearRect(0, 0, w, h);
+    pen.textAlign = 'center'; pen.lineJoin = 'round';
+    const used = [];
+    if (!inMap && hi) { const a = hi.getBoundingClientRect(), b = el.getBoundingClientRect(), last = hi.lastElementChild.getBoundingClientRect(); used.push([a.left - b.left, 0, Math.min(a.width, 480), last.bottom - b.top + 8]); }
+    let left = inMap ? 60 : 8;
+    const order = [...stars].sort((p, q) => (q === focus) - (p === focus) || (q.n === mine) - (p.n === mine) || p.p.distanceToSquared(camera.position) - q.p.distanceToSquared(camera.position));
+    for (const s of order) {
+      s.at = null;
+      v.copy(s.p).applyMatrix4(camera.matrixWorldInverse);
+      const depth = -v.z;
+      if (depth < 0.05) continue;
+      ray.copy(s.p).sub(camera.position);
+      const len = ray.length(), along = -ray.dot(camera.position) / len;
+      if (along > 0 && along < len && Math.sqrt(Math.max(0, camera.position.lengthSq() - along * along)) < 1) continue;
+      v.copy(s.p).project(camera);
+      const x = (v.x + 1) * w / 2, y = (1 - v.y) * h / 2;
+      if (x < -20 || x > w + 20 || y < -20 || y > h + 20) continue;
+      s.at = [x, y];
+      if (left <= 0 || depth > 70) continue;
+      const own = s.n === mine, text = s.name + (own && inMap && s.name !== 'Your star' ? ' (you)' : ''), px = s === focus ? 22 : 15;
+      pen.font = '600 ' + px + 'px Mukta,system-ui,sans-serif';
+      const tw = pen.measureText(text).width, ty = y + (s === focus ? Math.min(h * 0.24, 0.2 * h / (2 * Math.tan(Math.PI / 8) * depth) + 34) : 26);
+      const box = [x - tw / 2 - 4, ty - px, tw + 8, px + 6];
+      if (box[0] < 2 || box[0] + box[2] > w - 2 || used.some(u => box[0] < u[0] + u[2] && box[0] + box[2] > u[0] && box[1] < u[1] + u[3] && box[1] + box[3] > u[1])) continue;
+      used.push(box); left--;
+      pen.strokeStyle = 'rgba(3,27,27,.85)'; pen.lineWidth = 4; pen.strokeText(text, x, ty);
+      pen.fillStyle = own ? '#7fd6c2' : '#ffdccf'; pen.fillText(text, x, ty);
+    }
+  };
+
+  let last = 0, slow = 0, frames = 0, dead = false;
+  const frame = time => {
+    if (dead) return;
+    requestAnimationFrame(frame);
+    const real = (time - last) / 1000, dt = Math.min(real, 0.05);
+    last = time;
+    if (!seen || document.hidden) return;
+    if (++frames > 20 && frames < 90) { slow += real; if (frames === 89 && slow / 69 > 0.038 && ratio > 1) { ratio = 1; resize(); } }
+    t.value += dt * speed;
+    if (points) {
+      const a = points.geometry.attributes.position;
+      stars.forEach((s, i) => { locate(s, t.value); a.setXYZ(i, s.p.x, s.p.y, s.p.z); });
+      a.needsUpdate = true;
+    }
+    const k = still ? 1 : 1 - Math.exp(-dt * 2.6);
+    if (!drag.size && !still) goal.yaw += dt * (focus ? 0.05 : 0.025);
+    if (focus) { target.add(v.copy(focus.p).sub(prev)); prev.copy(focus.p); }
+    target.lerp(focus ? focus.p : zero, k);
+    now.yaw += (goal.yaw - now.yaw) * Math.min(1, k * 3);
+    now.pitch += (goal.pitch - now.pitch) * Math.min(1, k * 3);
+    now.dist *= Math.pow(goal.dist / now.dist, k);
+    now.sx += (goal.sx - now.sx) * k; now.sy += (goal.sy - now.sy) * k;
+    camera.position.set(Math.sin(now.yaw) * Math.cos(now.pitch), Math.sin(now.pitch), Math.cos(now.yaw) * Math.cos(now.pitch)).multiplyScalar(now.dist).add(target);
+    if (camera.position.length() < 1.35) camera.position.setLength(1.35);
+    camera.lookAt(target);
+    camera.setViewOffset(w, h, now.sx * w, now.sy * h, w, h);
+    camera.updateMatrixWorld();
+    sun.visible = halo.visible = !!focus;
+    if (focus) { halo.position.copy(focus.p); halo.scale.setScalar(7 * (0.1 + focus.s.size * 0.006)); halo.quaternion.copy(camera.quaternion); }
+    if (focus) { sun.position.copy(focus.p); sun.scale.setScalar(0.1 + focus.s.size * 0.006); sun.rotation.y = t.value * 0.1; col.value.copy(colour(focus.s)); }
+    renderer.render(scene, camera);
+    drawTags();
+  };
+
+  // touch, mouse and keys
+  const drag = new Map();
+  let moved = 0;
+  el.addEventListener('pointerdown', e => { if (!drag.size) moved = 0; drag.set(e.pointerId, [e.clientX, e.clientY]); el.setPointerCapture(e.pointerId); });
+  el.addEventListener('pointermove', e => {
+    const f = drag.get(e.pointerId);
+    if (!f) return;
+    const p = [e.clientX, e.clientY], other = [...drag].find(q => q[0] !== e.pointerId);
+    moved += Math.hypot(p[0] - f[0], p[1] - f[1]);
+    if (other && inMap) {
+      const c = other[1], was = Math.hypot(f[0] - c[0], f[1] - c[1]), is = Math.hypot(p[0] - c[0], p[1] - c[1]);
+      if (was > 5 && is > 5) zoom(was / is);
+      moved += 9;
+    } else if (moved > 5) {
+      goal.yaw -= (p[0] - f[0]) * 0.006;
+      if (inMap || e.pointerType === 'mouse') goal.pitch = Math.max(-1.4, Math.min(1.4, goal.pitch + (p[1] - f[1]) * 0.005));
+    }
+    drag.set(e.pointerId, p);
+  });
+  const up = e => {
+    if (!drag.delete(e.pointerId) || moved > 7 || e.type !== 'pointerup') return;
+    const b = el.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top;
+    let best = null, gap = 34;
+    for (const s of stars) if (s.at) { const d = Math.hypot(s.at[0] - x, s.at[1] - y); if (d < gap) { gap = d; best = s; } }
+    if (best) pick(best.n);
+  };
+  el.addEventListener('pointerup', up);
+  el.addEventListener('pointercancel', up);
+  el.addEventListener('wheel', e => { if (!inMap) return; e.preventDefault(); zoom(Math.exp(Math.max(-90, Math.min(90, e.deltaY)) * (e.ctrlKey ? 0.012 : 0.0022))); }, { passive: false });
+  el.addEventListener('keydown', e => {
+    const m = { ArrowLeft: [-0.2, 0], ArrowRight: [0.2, 0], ArrowUp: [0, 0.15], ArrowDown: [0, -0.15] }[e.key];
+    if (m) { e.preventDefault(); goal.yaw += m[0]; goal.pitch = Math.max(-1.4, Math.min(1.4, goal.pitch + m[1])); }
+    else if (e.key === '+' || e.key === '=') zoom(0.7);
+    else if (e.key === '-') zoom(1.4);
+  });
+  renderer.domElement.addEventListener('webglcontextlost', () => { dead = true; el.remove(); lost(); });
+  new ResizeObserver(resize).observe(el);
+  new IntersectionObserver(x => { seen = x[x.length - 1].isIntersecting; }).observe(el);
+  mount(host, false);
+  requestAnimationFrame(frame);
+  const steps = [1, 10, 50];
+  return { mount, set, fly, zoom, speed: () => (speed = steps[(steps.indexOf(speed) + 1) % 3]) };
+}

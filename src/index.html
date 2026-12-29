@@ -63,6 +63,9 @@ nav div{display:flex;gap:22px}
 #map .top{top:14px;justify-content:space-between}#map .low{bottom:calc(18px + env(safe-area-inset-bottom,0px));justify-content:center}
 #map button{pointer-events:auto;font:600 17px Mukta,system-ui,sans-serif;min-width:48px;min-height:48px;padding:0 16px;border:0;border-radius:8px;background:var(--blush);color:var(--ink);cursor:pointer}
 #who{margin:0;text-shadow:0 0 6px #042221,0 0 6px #042221}
+.live>svg,.live>#cv{display:none!important}.uni{position:absolute;inset:0;overflow:hidden;touch-action:pan-y;cursor:grab;outline:0}#map .uni{touch-action:none}.uni:active{cursor:grabbing}.uni canvas{position:absolute;inset:0;width:100%!important;height:100%!important}
+.hero.live{min-height:min(100svh,960px)}.live .hi{pointer-events:none;text-shadow:0 0 14px #031b1b,0 0 5px #031b1b}.live .hi a,.live .hi button{pointer-events:auto}.live .go2{text-shadow:none}
+#sp{display:none}.live #sp{display:block}
 #hello{background:var(--blush);color:var(--ink);padding-block:clamp(48px,7vw,88px)}
 #hello ul{list-style:none;padding:0;margin:28px 0 20px;border-top:2px solid}
 #hello li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 20px;padding:14px 0;border-bottom:2px solid;font-size:19px}
@@ -130,7 +133,7 @@ footer{background:var(--deep);padding-block:26px}
 <footer><div class="wrap">Vishwa · vishwa.cc</div></footer>
 <dialog id="map" aria-label="Star map"><canvas id="cv" tabindex="0" aria-label="Map of visitor stars. Arrow keys move, plus and minus zoom."></canvas>
 <div class="top"><p id="who" aria-live="polite"></p><button id="mx" type="button">Close</button></div>
-<div class="low"><button id="zo" type="button" aria-label="Zoom out">−</button><button id="ms" type="button">My star</button><button id="zi" type="button" aria-label="Zoom in">+</button></div></dialog>
+<div class="low"><button id="zo" type="button" aria-label="Zoom out">−</button><button id="ms" type="button">My star</button><button id="zi" type="button" aria-label="Zoom in">+</button><button id="sp" type="button" aria-label="Speed of time, 1 times">1×</button></div></dialog>
 <script>
 {
 let s=7,h='';const r=()=>(s=s*16807%2147483647)/2147483647;r();r();
@@ -155,7 +158,7 @@ return{p:4+Math.floor(r()*5),inner:.28+r()*.27,rot:r()*6.28,size:9+r()*8,col:'hs
 const pts=(s,R)=>Array.from({length:s.p*2},(_,i)=>{const t=s.rot+i*Math.PI/s.p,q=i%2?R*s.inner:R;return[Math.cos(t)*q,Math.sin(t)*q]});
 const starShape=(n,R)=>{const s=spec(n);return '<circle r="'+R*1.25+'" fill="'+s.col+'" opacity=".16"/><polygon points="'+pts(s,R).map(p=>p[0].toFixed(1)+','+p[1].toFixed(1)).join(' ')+'" fill="'+s.col+'"/>'+(s.moon?'<circle cx="'+R*.95+'" cy="'+-R*.7+'" r="'+R*.13+'" fill="'+s.col+'"/>':'')};
 const label=r=>r.name||'Your star',all=()=>me&&!rows.some(r=>r.n===me.n)?[{n:me.n,name:me.name}].concat(rows):rows;
-let near=[];
+let near=[],uni=null;
 const drawNear=()=>{const box=document.querySelector('.hero>svg').getBoundingClientRect();if(!box.width)return;
 const k=Math.max(box.width/1200,box.height/820),half=box.width/k/2;
 let spots=[[290,415],[-300,475],[335,740],[-335,770],[440,500],[-450,600],[470,650],[250,300],[430,260]].filter(p=>Math.abs(p[0])+75<half);const small=spots.length<4;
@@ -170,7 +173,7 @@ $('mine').textContent=mine?(mine.name?'The star '+mine.name+' is yours. You’re
 $('name').hidden=!mine||!!mine.name;$('ms').hidden=!mine;
 near=(mine?[mine]:[]).concat(rows.filter(r=>!mine||r.n!==mine.n));const list=near.slice(0,120);
 $('sky').innerHTML=list.map(r=>{const own=mine&&r.n===mine.n;return '<li><button type="button" data-n="'+r.n+'"'+(own?' class="me"':'')+'><svg width="30" height="30" viewBox="-50 -50 100 100" aria-hidden="true">'+starShape(r.n,38)+'</svg>'+esc(label(r))+(own&&r.name?' (you)':'')+'</button></li>'}).join('');
-$('older').textContent=near.length>list.length?'Showing the newest '+list.length+' names.':'';drawNear()};
+$('older').textContent=near.length>list.length?'Showing the newest '+list.length+' names.':'';drawNear();if(uni)uni.set(near,me&&me.n)};
 const load=async()=>{const d=await api('/api/planets');rows=d.planets;total=d.total;counts=d.counts};
 const ready=(async()=>{try{me=JSON.parse(get('planet'))}catch{}
 if(navigator.cookieEnabled||set('t','1')){me=await api('/api/planets',key());set('planet',JSON.stringify({n:me.n,token:me.token}));pick=me.pick||null}else me=null;
@@ -192,7 +195,7 @@ const clampZ=z=>Math.min(12,Math.max(.1,z));
 const size=()=>{const d=Math.min(devicePixelRatio||1,2);W=cv.clientWidth||1;H=cv.clientHeight||1;cv.width=W*d;cv.height=H*d;cx.setTransform(d,0,0,d,0,0)};
 const zoomAt=(px,py,f)=>{trip=null;const z=clampZ(cam.z*f);cam.x+=(px-W/2)*(1/cam.z-1/z);cam.y+=(py-H/2)*(1/cam.z-1/z);cam.z=z};
 const go=(x,y,z)=>{if(still.matches)Object.assign(cam,{x,y,z});else trip={t:performance.now(),a:{...cam},b:{x,y,z}}};
-const visit=n=>{const r=all().find(r=>r.n===n);if(!r)return;const p=pos(n);go(p[0],p[1],5);$('who').textContent=label(r)+(r.name?', visitor '+n.toLocaleString():'')+(r.name&&me&&n===me.n?' (you)':'')};
+const visit=n=>{const r=all().find(r=>r.n===n);if(!r)return;const p=pos(n);if(uni)uni.fly(n);else go(p[0],p[1],5);$('who').textContent=label(r)+(r.name?', visitor '+n.toLocaleString():'')+(r.name&&me&&n===me.n?' (you)':'')};
 const dust=Array.from({length:180},(_,i)=>[(i*.618034)%1,(i*.754878)%1,.5+(i%5)*.3,.1+(i%4)*.09]);
 const dot=(x,y,r,c,al)=>{cx.globalAlpha=al;cx.fillStyle=c;cx.beginPath();cx.arc(x,y,r,0,7);cx.fill();cx.globalAlpha=1};
 const frame=now=>{
@@ -209,11 +212,11 @@ cx.globalAlpha=.7+.3*g;cx.fillStyle=s.col;cx.beginPath();pts(s,q).forEach((c,i)=
 if(s.moon){const t=tm/2500+s.ph;dot(x+Math.cos(t)*q*1.5,y+Math.sin(t)*q*1.5,Math.max(1,q*.13),s.col,1)}
 if(names||own){cx.font='600 '+Math.min(24,14+z*1.6)+'px Mukta,system-ui,sans-serif';const ty=y+q*1.5+18;cx.strokeStyle='#042221';cx.lineWidth=5;const t=label(r)+(own&&r.name?' (you)':'');cx.strokeText(t,x,ty);cx.fillStyle=own?'#7fd6c2':'#ffdccf';cx.fillText(t,x,ty)}}
 raf=requestAnimationFrame(frame)};
-const open=n=>{if(!map.open)map.showModal();size();const fit=Math.min(W,H)/2/(85*Math.sqrt(total+5)+70);Object.assign(cam,{x:0,y:0,z:clampZ(Math.min(fit,1.2))});trip=null;
+const open=n=>{if(!map.open){map.showModal();if(uni)uni.mount(map,true)}if(uni){if(n)visit(n);else $('who').textContent='Drag to look around, pinch or scroll to zoom. Zoom right out to see the galaxy.';return}size();const fit=Math.min(W,H)/2/(85*Math.sqrt(total+5)+70);Object.assign(cam,{x:0,y:0,z:clampZ(Math.min(fit,1.2))});trip=null;
 $('who').textContent='Pinch, scroll or use the buttons to zoom. Tap a star to fly there.';if(n)visit(n);cancelAnimationFrame(raf);raf=requestAnimationFrame(frame);cv.focus({preventScroll:true})};
-map.addEventListener('close',()=>cancelAnimationFrame(raf));addEventListener('resize',()=>{if(map.open)size()});
+map.addEventListener('close',()=>{cancelAnimationFrame(raf);if(uni)uni.mount(hero,false)});addEventListener('resize',()=>{if(map.open)size()});
 $('mx').onclick=()=>map.close();$('fly').onclick=$('fly2').onclick=()=>open();
-$('zi').onclick=()=>go(cam.x,cam.y,clampZ(cam.z*1.8));$('zo').onclick=()=>go(cam.x,cam.y,clampZ(cam.z/1.8));$('ms').onclick=()=>me&&visit(me.n);
+$('zi').onclick=()=>uni?uni.zoom(.6):go(cam.x,cam.y,clampZ(cam.z*1.8));$('zo').onclick=()=>uni?uni.zoom(1.7):go(cam.x,cam.y,clampZ(cam.z/1.8));$('ms').onclick=()=>me&&visit(me.n);
 for(const id of['sky','near'])$(id).addEventListener('click',e=>{const t=e.target.closest('[data-n]');if(t)open(+t.dataset.n)});
 cv.addEventListener('wheel',e=>{e.preventDefault();zoomAt(e.offsetX,e.offsetY,Math.exp(-e.deltaY*(e.ctrlKey?.01:.0016)))},{passive:false});
 const hero=document.querySelector('.hero');
@@ -231,6 +234,9 @@ let best=null,far=34;for(const r of all()){const p=pos(r.n),d=Math.hypot((p[0]-c
 cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
 cv.addEventListener('keydown',e=>{const s=80/cam.z,m={ArrowLeft:[-s,0],ArrowRight:[s,0],ArrowUp:[0,-s],ArrowDown:[0,s]}[e.key];
 if(m){e.preventDefault();trip=null;cam.x+=m[0];cam.y+=m[1]}else if(e.key==='+'||e.key==='=')$('zi').click();else if(e.key==='-')$('zo').click()});
+import('/universe.js').then(m=>{uni=m.start({host:hero,spec,label,still:still.matches,pick:n=>open(n),lost:()=>{uni=null;hero.classList.remove('live');map.classList.remove('live');if(map.open)map.close();drawNear()}});
+hero.classList.add('live');map.classList.add('live');uni.set(near,me&&me.n);if(map.open)uni.mount(map,true)}).catch(()=>{uni=null});
+$('sp').onclick=()=>{const s=uni?uni.speed():1;$('sp').textContent=s+'×';$('sp').setAttribute('aria-label','Speed of time, '+s+' times')};
 }
 </script>
 </body>
