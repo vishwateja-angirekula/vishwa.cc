@@ -19,6 +19,10 @@ export default { async fetch(request, env) {
     try { body = JSON.parse((await request.text()).slice(0, 1000)); } catch { body = null; }
     if (!body || typeof body !== 'object') return json({ error: 'Please refresh the page and try again.' }, 400);
     if (path === '/api/planets') {
+      if (body.token) {
+        const known = await env.DB.prepare('SELECT n, name, token, pick FROM planets WHERE n = ? AND token = ?').bind(Number(body.n) || 0, String(body.token)).first();
+        if (known) return json(known);
+      }
       const token = crypto.randomUUID();
       const row = await env.DB.prepare('INSERT INTO planets (token) VALUES (?) RETURNING n').bind(token).first();
       return json({ n: row.n, token });
