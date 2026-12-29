@@ -3,45 +3,43 @@ import html from './index.html';
 const KINDS = ['building', 'learning', 'exploring'];
 export default { async fetch(request, env) {
   const url = new URL(request.url), path = url.pathname, post = request.method === 'POST';
-  const json = (d, status = 200) => Response.json(d, { status, headers: { 'cache-control': 'no-store' } });
+  const json = (d, status = 200, headers = {}) => Response.json(d, { status, headers: { 'cache-control': 'no-store', ...headers } });
   const counts = async () => Object.fromEntries((await env.DB.prepare("SELECT planet, n FROM visits WHERE planet IN ('building','learning','exploring')").all()).results.map(r => [r.planet, r.n]));
   if (path.startsWith('/api/')) {
     if (path === '/api/planets' && request.method === 'GET') {
       const [list, max, c] = await Promise.all([
-        env.DB.prepare('SELECT n, name FROM planets ORDER BY n DESC LIMIT 120').all(),
+        env.DB.prepare('SELECT n, name FROM planets WHERE name IS NOT NULL ORDER BY n DESC LIMIT 500').all(),
         env.DB.prepare('SELECT MAX(n) AS m FROM planets').first(), counts()]);
       return json({ total: max.m || 0, planets: list.results, counts: c });
     }
-    if (path === '/api/visits' && request.method === 'GET') return json(await counts());
     if (!post) return json({ error: 'Not found' }, 404);
     if (request.headers.get('origin') !== url.origin) return json({ error: 'Forbidden' }, 403);
     let body;
     try { body = JSON.parse((await request.text()).slice(0, 1000)); } catch { body = null; }
     if (!body || typeof body !== 'object') return json({ error: 'Please refresh the page and try again.' }, 400);
+    // a visitor is recognised by their cookie, or by the copy the page keeps
+    const jar = (request.headers.get('cookie') || '').match(/(?:^|;\s*)star=(\d{1,9})\.([\w-]{36})/);
+    const n = jar ? Number(jar[1]) : Number(body.n) || 0, token = jar ? jar[2] : String(body.token || '');
+    const known = token ? await env.DB.prepare('SELECT n, name, token, pick FROM planets WHERE n = ? AND token = ?').bind(n, token).first() : null;
+    const cookie = (n, t) => ({ 'set-cookie': 'star=' + n + '.' + t + '; Path=/; Max-Age=31536000; HttpOnly; Secure; SameSite=Lax' });
     if (path === '/api/planets') {
-      if (body.token) {
-        const known = await env.DB.prepare('SELECT n, name, token, pick FROM planets WHERE n = ? AND token = ?').bind(Number(body.n) || 0, String(body.token)).first();
-        if (known) return json(known);
-      }
-      const token = crypto.randomUUID();
-      const row = await env.DB.prepare('INSERT INTO planets (token) VALUES (?) RETURNING n').bind(token).first();
-      return json({ n: row.n, token });
+      if (known) return json({ ...known, back: true }, 200, cookie(known.n, known.token));
+      const fresh = crypto.randomUUID();
+      const row = await env.DB.prepare('INSERT INTO planets (token) VALUES (?) RETURNING n').bind(fresh).first();
+      return json({ n: row.n, token: fresh }, 200, cookie(row.n, fresh));
     }
-    const token = String(body.token || '');
-    const naming = path.match(/^\/api\/planets\/(\d{1,9})$/);
-    if (naming) {
+    if (!known) return json({ error: 'Please refresh the page and try again.' }, 403);
+    if (path === '/api/name') {
       const name = String(body.name || '').normalize('NFC').replace(/\s+/g, ' ').trim();
       if (!/^[\p{L}\p{M}\p{N} .'’-]{1,20}$/u.test(name) || !/\p{L}/u.test(name) || /\.\S/.test(name)) return json({ error: 'Use up to 20 letters, numbers or spaces.' }, 400);
-      const row = await env.DB.prepare('UPDATE planets SET name = ? WHERE n = ? AND token = ? AND name IS NULL RETURNING name').bind(name, Number(naming[1]), token).first();
-      return row ? json({ name: row.name }) : json({ error: 'This planet already has a name.' }, 409);
+      const row = await env.DB.prepare('UPDATE planets SET name = ? WHERE n = ? AND name IS NULL RETURNING name').bind(name, known.n).first();
+      return row ? json({ name: row.name }) : json({ error: 'This star already has a name.' }, 409);
     }
     const kind = path.slice('/api/visits/'.length);
     if (path.startsWith('/api/visits/') && KINDS.includes(kind)) {
-      const n = Number(body.n) || 0;
-      const row = await env.DB.prepare('UPDATE planets SET pick = ? WHERE n = ? AND token = ? AND pick IS NULL RETURNING pick').bind(kind, n, token).first();
+      const row = await env.DB.prepare('UPDATE planets SET pick = ? WHERE n = ? AND pick IS NULL RETURNING pick').bind(kind, known.n).first();
       if (row) await env.DB.prepare('UPDATE visits SET n = n + 1 WHERE planet = ?').bind(kind).run();
-      const mine = row || await env.DB.prepare('SELECT pick FROM planets WHERE n = ? AND token = ?').bind(n, token).first();
-      return mine ? json({ pick: mine.pick, counts: await counts() }) : json({ error: 'Please refresh the page and try again.' }, 403);
+      return json({ pick: row ? row.pick : known.pick || kind, counts: await counts() });
     }
     return json({ error: 'Not found' }, 404);
   }

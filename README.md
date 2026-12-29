@@ -1,6 +1,6 @@
 # vishwa.cc
 
-Personal bio page, served by a Cloudflare Worker. Each visitor adds a planet they can name, and picks one of three interests.
+Personal bio page, served by a Cloudflare Worker. Each visitor can name a star on a zoomable map, and picks one of three interests. A cookie remembers returning visitors. (Stars are stored in the `planets` table.)
 
 - `src/index.html`: the page
 - `src/worker.js`: serves the page and the visitor API
