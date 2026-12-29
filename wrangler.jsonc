@@ -1,0 +1,10 @@
+{
+  "name": "vishwa-bio",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "routes": [{ "pattern": "vishwa.cc", "custom_domain": true }],
+  "d1_databases": [
+    { "binding": "DB", "database_name": "vishwa-bio-visits", "database_id": "dfe32beb-4ef2-4be2-a09c-c6c2b1677ca7" }
+  ]
+}

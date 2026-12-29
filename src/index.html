@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Vishwa</title>
+<meta name="description" content="Vishwa's small corner of the universe.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;600&family=Rozha+One&display=swap">
+<style>
+:root{--night:#06302f;--deep:#042221;--coral:#ff6f52;--blush:#ffdccf;--sea:#7fd6c2;--ink:#3a120b}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth}
+body{margin:0;color-scheme:dark;background:var(--night);color:var(--blush);font:17px/1.6 Mukta,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Rozha One",Georgia,serif;font-weight:400;line-height:1.05;margin:0;text-wrap:balance}
+h2{font-size:clamp(32px,5vw,46px)}
+p{margin:0;max-width:60ch}
+a{color:inherit}
+a:focus-visible{outline:3px solid var(--sea);outline-offset:4px}
+.wrap{max-width:1160px;margin:auto;padding-inline:max(5vw,20px)}
+.note{font-size:14px;opacity:.85}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation:none!important;transition:none!important}}
+.hero{position:relative;min-height:min(100svh,820px);overflow:hidden;background:linear-gradient(var(--deep),#0b4a47)}
+.hero svg{position:absolute;inset:0;width:100%;height:100%}
+nav{position:relative;display:flex;justify-content:space-between;align-items:center;padding-block:14px}
+nav a{display:inline-flex;align-items:center;min-height:44px;text-decoration:none;font-weight:600}
+nav div{display:flex;gap:22px}
+.hi{position:relative;padding-top:clamp(20px,5vh,56px)}
+.hi h1{font-size:clamp(44px,9vw,84px);margin-bottom:14px}
+.hi p{font-size:19px;max-width:32ch}
+.moon{transform-origin:600px 640px;animation:orbit 90s linear infinite}
+@keyframes orbit{to{transform:rotate(360deg)}}
+#about{background:var(--coral);color:var(--ink);padding-block:clamp(48px,7vw,88px)}
+#about .wrap{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:28px 56px}
+#about p+p{margin-top:16px}
+#about p:first-child{font-size:22px;line-height:1.45}
+@media(max-width:700px){#about .wrap{grid-template-columns:minmax(0,1fr)}}
+#orbit{padding-block:clamp(48px,7vw,88px)}
+#orbit ul{list-style:none;margin:36px 0 20px;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:36px}
+#orbit svg{display:block;width:min(100%,210px);height:auto;margin-bottom:14px}
+#orbit h3{font-size:27px;margin-bottom:6px}
+@media(max-width:700px){#orbit ul{grid-template-columns:minmax(0,1fr);gap:26px}#orbit li{display:grid;grid-template-columns:96px minmax(0,1fr);gap:18px;align-items:center}#orbit svg{margin:0}}
+.pl{appearance:none;background:none;border:0;padding:0;margin:0;cursor:pointer;display:block;width:min(100%,210px);border-radius:50%;transition:transform .25s}.pl:hover{transform:scale(1.05)}.pl:active{transform:scale(.95)}.pl:focus-visible{outline:3px solid var(--sea);outline-offset:4px}.pl.go svg{animation:hop .7s}@keyframes hop{40%{transform:translateY(-12px) rotate(14deg)}}#orbit .n{color:var(--sea);font-weight:600;margin-top:6px}
+#total{display:inline-flex;align-items:center;min-height:44px;margin-top:8px;font-weight:600;color:var(--sea);text-underline-offset:4px}#total[hidden]{display:none}
+#visitors{background:var(--deep);padding-block:clamp(48px,7vw,88px)}
+#visitors p{margin-top:12px}
+#sky{list-style:none;margin:32px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(76px,1fr));gap:22px 10px}
+#sky li{display:grid;justify-items:center;align-content:end;gap:6px;font-size:14px;line-height:1.2;text-align:center}
+#sky svg{display:block;overflow:visible}
+#sky .me{color:var(--sea);font-weight:600}
+#sky .me svg{animation:born 1s ease-out}
+@keyframes born{from{transform:scale(0) rotate(-90deg)}}
+.pl:disabled{cursor:default;transform:none}.pl.no{opacity:.4}
+#name{display:flex;flex-wrap:wrap;align-items:end;gap:10px;margin-top:22px}#name[hidden]{display:none}
+#name label{display:grid;gap:6px;font-weight:600;flex:0 1 280px}
+#name input{font:inherit;font-weight:400;min-height:46px;padding:0 14px;border:2px solid var(--sea);border-radius:8px;background:var(--night);color:var(--blush);width:100%}
+#name button{font:inherit;font-weight:600;min-height:46px;padding:0 20px;border:0;border-radius:8px;background:var(--sea);color:var(--deep);cursor:pointer}
+#name :focus-visible{outline:3px solid var(--blush);outline-offset:3px}
+#name .note{flex-basis:100%;margin:0}
+#sky span{overflow-wrap:anywhere;max-width:100%}
+#hello{background:var(--blush);color:var(--ink);padding-block:clamp(48px,7vw,88px)}
+#hello ul{list-style:none;padding:0;margin:28px 0 20px;border-top:2px solid}
+#hello li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 20px;padding:14px 0;border-bottom:2px solid;font-size:19px}
+#hello b{font:26px/1.2 "Rozha One",serif}
+footer{background:var(--deep);padding-block:26px}
+</style>
+</head>
+<body>
+<header class="hero">
+<svg viewBox="0 0 1200 820" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+<defs>
+<linearGradient id="p" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff9a7c"/><stop offset="1" stop-color="#e84f3a"/></linearGradient>
+<clipPath id="c"><circle cx="600" cy="640" r="215"/></clipPath>
+<clipPath id="f"><rect x="0" y="640" width="1200" height="300"/></clipPath>
+</defs>
+<g id="stars" fill="#ffdccf"></g>
+<circle cx="600" cy="640" r="330" fill="none" stroke="#7fd6c2" stroke-opacity=".3" stroke-width="1.5"/>
+<g class="moon"><circle cx="600" cy="310" r="24" fill="#ffdccf"/><path d="M600 334a24 24 0 0 0 20-37a26 26 0 0 1-33 33a24 24 0 0 0 13 4z" fill="#e0a898"/></g>
+<g transform="rotate(-9 600 640)"><g id="ring" fill="none"><ellipse cx="600" cy="640" rx="335" ry="58" stroke="#7fd6c2" stroke-width="20"/><ellipse cx="600" cy="640" rx="372" ry="70" stroke="#ffdccf" stroke-width="5"/></g></g>
+<circle cx="600" cy="640" r="215" fill="url(#p)"/>
+<g clip-path="url(#c)">
+<path d="M370 540q120-44 240-8t230-18v34q-110 44-230 16t-240 14z" fill="#ffb59c" opacity=".75"/>
+<path d="M370 690q130 34 250 4t220 18v40q-110-30-220 0t-250-10z" fill="#c93a2c" opacity=".6"/>
+<path d="M740 400a260 260 0 0 1-60 450h200V400z" fill="#8f2119" opacity=".45"/>
+<ellipse cx="510" cy="620" rx="40" ry="17" fill="#ffd0bd" opacity=".8"/>
+</g>
+<g transform="rotate(-9 600 640)"><g clip-path="url(#f)"><use href="#ring"/></g></g>
+</svg>
+<div class="wrap">
+<nav aria-label="Main"><a href="#about" lang="hi" style="font:26px 'Rozha One',serif">विश्व</a><div><a href="#about">About</a><a href="#orbit">Interests</a><a href="#hello">Contact</a></div></nav>
+<div class="hi"><h1>Hi, I’m Vishwa.</h1><p>The name is Sanskrit for “universe”. This is the small corner of it that’s mine.</p><a id="total" href="#visitors" hidden></a></div>
+</div>
+</header>
+<main>
+<section id="about"><div class="wrap">
+<h2>About me</h2>
+<div><p>I like making things, taking them apart, and working out why they behave the way they do.</p>
+<p>Most of what I know started as a question I couldn’t leave alone. I’m happiest partway through a project, when it’s clear enough to be exciting and unfinished enough to surprise me.</p>
+<p class="note">Sample bio, to be replaced with Vishwa’s own story.</p></div>
+</div></section>
+<section id="orbit"><div class="wrap">
+<h2>What I orbit around</h2>
+<p style="margin-top:12px">Pick one planet to visit. You only get one, so choose well.</p>
+<ul>
+<li><button class="pl" id="go-building" data-p="building" aria-label="Visit Building"><svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="84" fill="#7fd6c2"/><path d="M24 78q40-26 74-4t84-6q4 18 2 34-46 22-84 4t-83 10q-2-20 7-38z" fill="#c4f0e4"/><path d="M130 22a84 84 0 0 1-50 160 84 84 0 1 0 50-160z" fill="#2f8f80" opacity=".6"/></svg></button><div><h3>Building</h3><p>Small, useful things that do one job well.</p><p class="n" id="n-building" aria-live="polite">&nbsp;</p></div></li>
+<li><button class="pl" id="go-learning" data-p="learning" aria-label="Visit Learning"><svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="84" fill="#ffdccf"/><g fill="#eeb29f"><circle cx="70" cy="72" r="18"/><circle cx="112" cy="118" r="26"/><circle cx="62" cy="132" r="10"/><circle cx="122" cy="58" r="9"/></g><path d="M130 22a84 84 0 0 1-50 160 84 84 0 1 0 50-160z" fill="#b8705d" opacity=".5"/></svg></button><div><h3>Learning</h3><p>Following a question further than strictly necessary.</p><p class="n" id="n-learning" aria-live="polite">&nbsp;</p></div></li>
+<li><button class="pl" id="go-exploring" data-p="exploring" aria-label="Visit Exploring"><svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="84" fill="#ff6f52"/><path d="M20 120q50-40 90-14t74-14v26q-40 32-78 10t-82 18z" fill="#ffb59c"/><path d="M130 22a84 84 0 0 1-50 160 84 84 0 1 0 50-160z" fill="#8f2119" opacity=".5"/></svg></button><div><h3>Exploring</h3><p>New places, new ideas and the long way home.</p><p class="n" id="n-exploring" aria-live="polite">&nbsp;</p></div></li>
+</ul>
+<p class="note">Sample interests.</p>
+</div></section>
+<section id="visitors"><div class="wrap">
+<h2>The visitors’ universe</h2>
+<p id="mine" aria-live="polite">Everyone who stops by adds a new planet.</p>
+<form id="name" hidden><label for="nm">Name your planet<input id="nm" maxlength="20" autocomplete="given-name" placeholder="Your name" required></label><button id="nb">Name it</button><p class="note" id="nh" aria-live="polite">Everyone can see this name, and you can only set it once.</p></form>
+<ul id="sky"></ul>
+<p class="note" id="older"></p>
+</div></section>
+<section id="hello"><div class="wrap">
+<h2>Say hello</h2>
+<ul><li><b>Email</b><span>Address to come</span></li><li><b>GitHub</b><span>Link to come</span></li></ul>
+</div></section>
+</main>
+<footer><div class="wrap">Vishwa · vishwa.cc</div></footer>
+<script>
+{
+let s=7,h='';const r=()=>(s=s*16807%2147483647)/2147483647;r();r();
+for(let i=0;i<110;i++)h+='<circle cx="'+(r()*1200).toFixed()+'" cy="'+(r()*760).toFixed()+'" r="'+(.7+r()*1.8).toFixed(1)+'" opacity="'+(.3+r()*.6).toFixed(2)+'"/>';
+document.getElementById('stars').innerHTML=h;
+}
+{
+const $=i=>document.getElementById(i),get=k=>{try{return localStorage.getItem(k)}catch{return null}},set=(k,v)=>{try{localStorage.setItem(k,v);return true}catch{return false}};
+const api=async(path,body)=>{const r=await fetch(path,body?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{});const d=await r.json().catch(()=>({}));if(!r.ok)throw Object.assign(new Error(d.error||'Something went wrong'),{status:r.status});return d};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const kinds=['building','learning','exploring'],btn=k=>$('go-'+k);
+let me=null,rows=[],total=0,counts={};
+try{me=JSON.parse(get('planet'))}catch{}
+let pick=get('pick')||null;
+const drawPicks=()=>{for(const k of kinds){const n=counts[k];if(n===undefined)continue;
+$('n-'+k).textContent=(n===0?'No visitors yet':n.toLocaleString()+(n===1?' visitor':' visitors'))+(pick===k?', including you':'');
+btn(k).disabled=!!pick;btn(k).classList.toggle('no',!!pick&&pick!==k)}};
+const cols=[['#7fd6c2','#c4f0e4','#2f8f80'],['#ffdccf','#eeb29f','#b8705d'],['#ff6f52','#ffb59c','#8f2119'],['#f7b7c5','#fde3e8','#a84f68'],['#4fb3a5','#a5e5d8','#17574f']];
+const planet=n=>{let s=(n*48271+11)%2147483647;const r=()=>(s=s*16807%2147483647)/2147483647;r();r();r();
+const c=cols[Math.floor(r()*cols.length)],d=Math.round(44+r()*28),kind=Math.floor(r()*3),tilt=Math.round(r()*50-25),ring=r()<.35,y=Math.round(40+r()*20);
+const mark=kind===0?'<path d="M4 '+y+'q24-14 46-2t46-4v14q-24 12-46 2t-46 4z" fill="'+c[1]+'"/>':kind===1?'<g fill="'+c[1]+'"><circle cx="36" cy="'+(y-10)+'" r="9"/><circle cx="58" cy="'+(y+12)+'" r="13"/><circle cx="60" cy="26" r="5"/></g>':'<path d="M4 32h92v7H4zM4 '+(y+8)+'h92v11H4z" fill="'+c[1]+'"/>';
+const id='v'+n,half=f=>'<path d="M-8 50A58 13 0 0 '+f+' 108 50" fill="none" stroke="#ffdccf" stroke-width="5"/>';
+return '<svg width="'+d+'" height="'+d+'" viewBox="0 0 100 100" aria-hidden="true"><defs><clipPath id="'+id+'"><circle cx="50" cy="50" r="42"/></clipPath></defs><g transform="rotate('+tilt+' 50 50)">'+(ring?half(1):'')+'<circle cx="50" cy="50" r="42" fill="'+c[0]+'"/><g clip-path="url(#'+id+')">'+mark+'<path d="M66 0a62 62 0 0 1-30 100h70V0z" fill="'+c[2]+'" opacity=".45"/></g>'+(ring?half(0):'')+'</g></svg>'};
+const drawSky=()=>{if(!total)return;
+const mine=me&&(rows.find(r=>r.n===me.n)||{n:me.n,name:me.name||null});if(mine&&mine.name)me.name=mine.name;
+$('total').textContent=total.toLocaleString()+(total===1?' visitor so far':' visitors so far')+(mine&&!mine.name?'. Name your planet':'');$('total').hidden=false;
+$('mine').textContent=mine?(mine.name?'Planet '+mine.name+' is yours. You’re visitor '+me.n.toLocaleString()+'.':'You’re visitor '+me.n.toLocaleString()+', and this new planet is yours.'):'Everyone who stops by adds a new planet.';
+$('name').hidden=!mine||!!mine.name;
+const list=(mine?[mine]:[]).concat(rows.filter(r=>!mine||r.n!==mine.n));
+$('sky').innerHTML=list.map(r=>{const own=mine&&r.n===mine.n;return '<li'+(own?' class="me"':'')+'>'+planet(r.n)+'<span>'+esc(r.name||'Planet '+r.n)+(own?' (you)':'')+'</span></li>'}).join('');
+$('older').textContent=total>list.length?'Showing '+list.length+' of '+total.toLocaleString()+' planets, newest first.':''};
+const load=async()=>{const d=await api('/api/planets');rows=d.planets;total=d.total;counts=d.counts};
+const ready=(async()=>{await load();
+if((!me||!me.token||me.n>total)&&set('t','1')){me=await api('/api/planets',{});set('planet',JSON.stringify(me));await load()}
+else if(me&&!me.token)me=null;
+drawPicks();drawSky()})();
+ready.catch(()=>{});
+for(const k of kinds)btn(k).addEventListener('click',async()=>{if(pick)return;
+const el=btn(k);el.classList.remove('go');void el.offsetWidth;el.classList.add('go');for(const x of kinds)btn(x).disabled=true;
+try{await ready;if(!me)throw new Error('Your browser is blocking storage, so this visit can’t be counted.');
+const d=await api('/api/visits/'+k,{n:me.n,token:me.token});pick=d.pick;counts=d.counts;set('pick',pick);drawPicks()}
+catch(e){for(const x of kinds)btn(x).disabled=false;$('n-'+k).textContent=e.message}});
+$('name').addEventListener('submit',async e=>{e.preventDefault();$('nb').disabled=true;
+try{const d=await api('/api/planets/'+me.n,{token:me.token,name:$('nm').value});me.name=d.name;set('planet',JSON.stringify(me));const r=rows.find(r=>r.n===me.n);if(r)r.name=d.name;drawSky()}
+catch(x){$('nh').textContent=x.message}
+$('nb').disabled=false});
+}
+</script>
+</body>
+</html>
