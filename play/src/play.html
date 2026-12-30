@@ -2,8 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon.png">
 <title>Games · Vishwa</title>
-<meta name="description" content="Ludo for up to 10 players, plus tic-tac-toe, chess, checkers, Reversi and Sudoku to play with friends.">
+<meta name="description" content="Ludo for up to 10 players, plus chess, Go, checkers, Reversi, tic-tac-toe and Sudoku to play with friends.">
 <meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600&family=Rozha+One&family=Unbounded:wght@500&display=swap">
 <script type="importmap">{"imports":{"react":"https://esm.sh/react@19.3.1","react/jsx-runtime":"https://esm.sh/react@19.3.1/jsx-runtime?external=react","react-dom":"https://esm.sh/react-dom@19.3.1?external=react","react-dom/client":"https://esm.sh/react-dom@19.3.1/client?external=react,react-dom","base-ui":"https://esm.sh/@base-ui/react@1.10.0?bundle&external=react,react-dom&exports=AlertDialog,Button,Dialog,Form,Input,OTPField,Progress,ScrollArea,Select,Tabs,Toggle"}}</script>
@@ -58,7 +60,7 @@ section,.panel{display:grid;gap:16px}
 .pad{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:5px}.key{font:600 23px/1 Outfit,sans-serif;min-height:56px;border:0;border-radius:9px;background:var(--night);color:var(--blush);cursor:pointer;padding:0;display:grid;align-content:center;gap:4px}.key small{font-size:13px;opacity:.75}.key:not([data-disabled]):hover{background:#0b4a47}.key[data-disabled]{opacity:.35;cursor:default}
 .tools{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.tools .btn{padding:0 8px;min-height:46px}
 .tools.two{grid-template-columns:1fr 1fr}.tools.two p{grid-column:1/-1;text-align:center;font-weight:600}
-.chess{gap:10px}#chess{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));aspect-ratio:1;border-radius:10px;overflow:hidden;touch-action:manipulation}
+.chess{gap:10px}#chess{gap:0;display:grid;grid-template-columns:repeat(8,minmax(0,1fr));aspect-ratio:1;border-radius:10px;overflow:hidden;touch-action:manipulation}
 .csq{border:0;padding:0;display:grid;place-items:center;position:relative;cursor:pointer;font:600 11px/1 Outfit,sans-serif;aspect-ratio:1}
 .csq.lt{background:#f3cdbd;color:#1f625c}.csq.dk{background:#2f8078;color:#ffdccf}
 .csq.past{background:#e8a94f}.csq.past.dk{background:#c98a35}.csq.pick{background:#ffdc9a}.csq.chk{background:#ff5b3c}
@@ -82,6 +84,11 @@ section,.panel{display:grid;gap:16px}
 .bar{width:6px;margin:2px}.thumb{width:100%;border-radius:3px;background:var(--sea);opacity:.6}
 .inp{flex:1;font:400 17px Outfit,system-ui,sans-serif;height:46px;border:2px solid var(--sea);border-radius:10px;background:var(--deep);color:var(--blush);padding:0 14px}
 .peek{position:fixed;z-index:10;top:66px;left:0;right:0;display:grid;justify-content:center;padding:0 18px;pointer-events:none}.peek button{pointer-events:auto;font:600 16px/1.3 Outfit,system-ui,sans-serif;max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:0;border-radius:14px;padding:11px 16px;background:var(--blush);color:var(--ink);box-shadow:0 8px 24px #000a;cursor:pointer}
+#go{position:relative;aspect-ratio:1;background:#e9b978;border-radius:8px;touch-action:manipulation}#go>svg{position:absolute;inset:0;width:100%;height:100%}#go>div{position:absolute;inset:0;display:grid}
+.pt{border:0;padding:0;background:none;position:relative;display:grid;place-items:center;aspect-ratio:1;cursor:pointer}.pt:focus-visible{outline:3px solid #031b1b;outline-offset:-3px;z-index:1}
+.stone{display:block;width:92%;aspect-ratio:1;border-radius:50%;position:relative}.kb.stone{background:radial-gradient(circle at 35% 30%,#4c6464,#071414 60%)}.kw.stone{background:radial-gradient(circle at 35% 30%,#fff,#e2d6cf 75%);box-shadow:0 1px 2px #0007}
+.ghost{opacity:.6}.gone{opacity:.35}.last::after{content:'';position:absolute;inset:32%;border-radius:50%;background:#ff6f52}.own{position:absolute;width:30%;aspect-ratio:1;border-radius:2px}.own.kb{background:#071414}.own.kw{background:#fff}
+.score .stone{width:30px;flex:none}.score .kb,.tally .kb{box-shadow:0 0 0 1.5px var(--blush)}.tally .stone{width:20px;flex:none}
 .ludo{gap:12px}#ludo{position:relative;aspect-ratio:1;touch-action:manipulation}#ludo>svg{width:100%;height:100%;display:block}
 .pawn{position:absolute;aspect-ratio:1;padding:0;border:2px solid #fff;border-radius:50%;box-shadow:0 0 0 1.5px #2a0f09,0 2px 3px #0008;transform:translate(-50%,-50%);transition:left .1s linear,top .1s linear}
 .pawn.go{cursor:pointer;animation:hop .7s ease-in-out infinite alternate}.pawn.go::before{content:'';position:absolute;inset:-14px;border-radius:50%}@keyframes hop{to{transform:translate(-50%,-50%) scale(1.28);box-shadow:0 0 0 3px #fff,0 0 0 5px #2a0f09}}
@@ -90,6 +97,11 @@ section,.panel{display:grid;gap:16px}
 .folk{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:6px 8px}.folk li{display:flex;align-items:center;gap:9px;padding:0 10px;min-height:44px;border-radius:10px;background:var(--night);border:2px solid transparent;font-weight:600;font-size:16px}.folk.many li{min-height:38px;font-size:15px}.folk .on{border-color:var(--sea)}.folk .off{opacity:.5}
 .folk i,.podium i{width:16px;height:16px;border-radius:50%;flex:none;border:2px solid #fff}.folk span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.folk b{font-size:14px}.rid{border:0;background:none;color:var(--blush);font:600 22px/1 Outfit,sans-serif;width:40px;height:40px;margin-right:-10px;cursor:pointer;flex:none}
 .done{display:grid;gap:14px}.podium{margin:0;padding:0;list-style:none;display:grid;gap:8px;font-weight:600;font-size:18px;counter-reset:p}.podium li{display:flex;align-items:center;gap:10px;counter-increment:p}.podium li::before{content:counter(p) '.'}
+.orbits{animation:orbits 20s linear infinite}@keyframes orbits{to{transform:rotate(360deg)}}
+.score .pal{position:relative;flex:none;width:58px;height:58px;margin:-5px}.score .pal>svg{width:58px;height:58px}.bdg{position:absolute;right:0;bottom:0;width:23px;height:23px;border-radius:50%;background:var(--night);display:grid;place-items:center}.score .bdg svg{width:19px;height:19px}.score .bdg .stone{width:17px}.score div>span:last-child{overflow:hidden}.score small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.score div{padding:8px 9px}.prog,.prog.wide{grid-template-columns:104px 1fr 24px}.whose{display:flex;align-items:center;gap:6px}.whose svg{width:38px;height:38px;flex:none;margin:-4px 0}.whose span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.folk .lstar,.podium .lstar{flex:none;width:34px;height:34px;border-radius:50%;border:3px solid;background:var(--deep);display:block}.lstar svg{width:100%;height:100%;display:block}.folk li{padding:0 8px;gap:7px}.folk li:has(.sr){color:var(--sea)}.folk .sr{flex:none}.pawn{display:grid;place-items:center}.pawn svg{width:74%;height:74%;opacity:.92;pointer-events:none}
+.mystar{display:flex;align-items:center;gap:6px;min-height:44px;text-decoration:none;font-size:15px;color:var(--sea);flex:none;max-width:58%}.mystar svg{width:46px;height:46px;flex:none}.mystar span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .foot{display:grid;gap:12px}.msgs p small{display:block;font-size:13px;font-weight:600;color:#ffdc9a}.prog.wide{grid-template-columns:72px 1fr 24px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
@@ -100,7 +112,7 @@ section,.panel{display:grid;gap:16px}
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Vishwa">
 <meta property="og:title" content="Games · Vishwa">
-<meta property="og:description" content="Ludo for up to 10, plus tic-tac-toe, chess, checkers, Reversi and Sudoku.">
+<meta property="og:description" content="Ludo for up to 10, plus chess, Go, checkers, Reversi, tic-tac-toe and Sudoku.">
 <meta property="og:url" content="https://vishwa.cc/play">
 <meta name="twitter:card" content="summary">
 
