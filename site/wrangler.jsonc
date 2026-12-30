@@ -3,6 +3,10 @@
   "main": "src/worker.js",
   "compatibility_date": "2026-12-01",
   "workers_dev": false,
+  "rules": [
+    { "type": "Text", "globs": ["**/*.svg"], "fallthrough": true },
+    { "type": "Data", "globs": ["**/*.png"], "fallthrough": true }
+  ],
   "routes": [{ "pattern": "vishwa.cc", "custom_domain": true }],
   "services": [{ "binding": "PLAY", "service": "vishwa-play" }],
   "d1_databases": [
