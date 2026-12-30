@@ -81,6 +81,26 @@ uniform float t;uniform vec3 col;varying vec2 q;
 void main(){float d=length(q),a=atan(q.y,q.x);float f=.8+.12*sin(a*7.+t*.6)+.08*sin(a*13.-t*.9);
   float g=pow(max(0.,1.-d),2.4)*1.5*f;gl_FragColor=vec4(col*g,1.);}
 `;
+const DOT_V = `
+attribute vec3 o;attribute vec3 c;uniform float S,D;varying vec3 vC;
+void main(){vC=c;vec4 m=modelViewMatrix*vec4(position,1.);gl_PointSize=o.x>0.?max(o.x*1.5*S/-m.z,2.4*D):0.;gl_Position=o.x>0.?projectionMatrix*m:vec4(9.,9.,9.,1.);}
+`;
+const DOT_F = `
+varying vec3 vC;
+void main(){float d=length(gl_PointCoord-.5);gl_FragColor=vec4(vC,smoothstep(.5,.34,d));}
+`;
+// one shader for every kind of planet: 0 gas, 1 rock, 2 ocean, 3 lava
+const WORLD_F = SUN_F.slice(0, SUN_F.indexOf('uniform')) + `
+uniform float t,kind,seed;uniform vec3 A,B,L;varying vec3 vP,vN,vE;
+void main(){float s=t*.25+seed;vec3 p=vec3(vP.x*cos(s)-vP.z*sin(s),vP.y,vP.x*sin(s)+vP.z*cos(s)),q=p+seed;vec3 c,glow=vec3(0.);
+  if(kind<.5){float w=fbm(q*vec3(2.,5.,2.));c=mix(A,B,sin((p.y+(w-.5)*.3)*13.)*.5+.5);c=mix(c,vec3(1.),smoothstep(.55,.85,fbm(q*vec3(3.,22.,3.)))*.35);}
+  else if(kind<1.5){float n=fbm(q*3.),m=fbm(q*9.);c=mix(A*.55,B,smoothstep(.25,.7,n));c*=.65+.7*m;}
+  else if(kind<2.5){float n=fbm(q*2.4);c=mix(vec3(.05,.24,.42),vec3(.10,.48,.62),n);c=mix(c,mix(B,A,fbm(q*7.)),smoothstep(.49,.54,n));
+    c=mix(c,vec3(.95),smoothstep(.72,.86,abs(p.y)+n*.12));c=mix(c,vec3(1.),smoothstep(.5,.72,fbm(q*4.+t*.03))*.75);}
+  else{float n=fbm(q*2.2);c=mix(vec3(.16,.09,.10),vec3(.42,.24,.22),fbm(q*5.));glow=vec3(1.,.38,.12)*smoothstep(.055,.0,abs(n-.47));}
+  float d=max(dot(vN,L),0.),rim=pow(1.-max(dot(vN,vE),0.),3.);
+  gl_FragColor=vec4(c*(.34+.95*d)+glow+mix(A,B,.5)*rim*d*.6,1.);}
+`;
 export function start({ host, spec, label, still, pick, lost }) {
   const small = Math.min(innerWidth, innerHeight) < 600;
   const el = document.createElement('section');
@@ -130,6 +150,71 @@ export function start({ host, spec, label, still, pick, lost }) {
   halo.visible = false;
   halo.renderOrder = 1;
   scene.add(halo);
+  // every star gets its own random planets, always the same ones for the same visitor
+  const tones = ['ffb59c:c9553d', '7fd6c2:2b7f76', 'f3d9a4:b98247', '9cc4f2:3f69b0', 'd9b8ea:7a4fa0', 'e8e2d8:8d8378', 'f5a3b5:a8415e', 'b9d98a:5b7f3a'].map(x => x.split(':').map(y => new THREE.Color('#' + y)));
+  const systems = {};
+  const system = n => systems[n] || (systems[n] = (() => {
+    let k = (n * 48611 + 17) % 2147483647;
+    const r = () => (k = k * 16807 % 2147483647) / 2147483647;
+    r(); r(); r();
+    const list = Array.from({ length: 1 + Math.floor(r() * 5) }, (_, i) => {
+      const d = 0.38 + i * 0.165 + r() * 0.07, kind = Math.floor(r() * 4), tone = tones[Math.floor(r() * 8)];
+      return { d, kind, tone, size: (kind === 0 ? 0.066 : 0.04) + r() * 0.022, rate: 0.12 * Math.pow(d, -1.5), ph: r() * 6.2832, seed: r() * 40, ring: kind === 0 && r() < 0.6 };
+    });
+    return { list, tx: (r() - 0.5) * 0.9, tz: (r() - 0.5) * 0.9 };
+  })());
+  const around = (sys, d, an, out) => { const x = Math.cos(an) * d, z = Math.sin(an) * d; return out.set(x, x * sys.tz + z * sys.tx, z); };
+  const slots = Array.from({ length: 5 }, () => {
+    const uniforms = { kind: { value: 0 }, seed: { value: 0 }, A: { value: null }, B: { value: null }, L: { value: new THREE.Vector3() } };
+    const body = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 28), mat(BALL_V, WORLD_F, { uniforms }));
+    const ring = new THREE.Mesh(new THREE.RingGeometry(1.45, 2.3, 64), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, transparent: true, opacity: 0.55, depthWrite: false }));
+    const path = new THREE.LineLoop(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(360), 3)), new THREE.LineBasicMaterial({ color: 0xffdccf, transparent: true, opacity: 0.2, depthWrite: false }));
+    ring.rotation.x = 1.25;
+    body.add(ring);
+    body.material.transparent = true;
+    body.renderOrder = 2; ring.renderOrder = 3; path.renderOrder = 1;
+    path.frustumCulled = false;
+    body.visible = path.visible = false;
+    scene.add(body, path);
+    return { body, ring, path, uniforms };
+  });
+  const dotMat = mat(DOT_V, DOT_F, { glow: 'mix' });
+  let dots = null, shown = null;
+  const g3 = new THREE.Vector3();
+  const showSystem = s => {
+    shown = s;
+    const sys = s && system(s.n);
+    slots.forEach((q, i) => {
+      const w = sys && sys.list[i];
+      q.body.visible = q.path.visible = !!w;
+      if (!w) return;
+      q.uniforms.kind.value = w.kind; q.uniforms.seed.value = w.seed; q.uniforms.A.value = w.tone[0]; q.uniforms.B.value = w.tone[1];
+      q.body.scale.setScalar(w.size); q.ring.visible = w.ring; q.ring.material.color = w.tone[0];
+      const a = q.path.geometry.attributes.position;
+      for (let j = 0; j < 120; j++) { around(sys, w.d, j / 120 * 6.2832, g3); a.setXYZ(j, g3.x, g3.y, g3.z); }
+      a.needsUpdate = true;
+    });
+  };
+  const moveWorlds = focus => {
+    if (shown !== focus) showSystem(focus);
+    if (!dots) return;
+    const a = dots.geometry.attributes.position, o = dots.geometry.attributes.o;
+    let i = 0;
+    for (const s of stars) {
+      const sys = system(s.n);
+      sys.list.forEach((w, j) => {
+        around(sys, w.d, w.ph + t.value * w.rate, g3);
+        a.setXYZ(i, s.p.x + g3.x, s.p.y + g3.y, s.p.z + g3.z);
+        o.setX(i++, s === focus ? 0 : w.size);
+        if (s === focus) {
+          const q = slots[j];
+          q.body.position.copy(s.p).add(g3); q.path.position.copy(s.p);
+          q.uniforms.L.value.copy(g3).negate().normalize().transformDirection(camera.matrixWorldInverse);
+        }
+      });
+    }
+    a.needsUpdate = o.needsUpdate = true;
+  };
   const colour = s => new THREE.Color(s.col.replace(/ /g, ','));
   const orbit = n => {
     let k = (n * 69621 + 5) % 2147483647;
@@ -155,6 +240,13 @@ export function start({ host, spec, label, still, pick, lost }) {
     points = cloud({ o, c, size: 4 }, starMat);
     points.renderOrder = 1;
     scene.add(points);
+    if (dots) { scene.remove(dots); dots.geometry.dispose(); }
+    const po = [], pc = [];
+    for (const s of stars) for (const w of system(s.n).list) { po.push(w.size, 0, 0); pc.push(w.tone[0].r, w.tone[0].g, w.tone[0].b); }
+    dots = cloud({ o: po, c: pc, size: 3 }, dotMat);
+    dots.renderOrder = 1;
+    scene.add(dots);
+    if (focus) focus = stars.find(s => s.n === focus.n) || null;
   };
 
   // camera
@@ -179,8 +271,8 @@ export function start({ host, spec, label, still, pick, lost }) {
     if (isMap) el.focus({ preventScroll: true });
   };
   const limit = d => Math.min(45, Math.max(focus ? 0.42 : 1.7, d));
-  const zoom = f => { if (focus && goal.dist * f > 5) { focus = null; goal.dist = Math.max(goal.dist * f, 7); } else goal.dist = limit(goal.dist * f); if (f > 1 && goal.dist > 40) goal.pitch += (1.15 - goal.pitch) * 0.4; };
-  const fly = n => { const s = stars.find(s => s.n === n); if (!s) return; focus = s; prev.copy(locate(s, t.value)); goal.dist = h > w ? 1.6 : 1.15; goal.pitch = 0.18; };
+  const zoom = f => { if (focus && goal.dist * f > 7) { focus = null; goal.dist = Math.max(goal.dist * f, 9); } else goal.dist = limit(goal.dist * f); if (f > 1 && goal.dist > 40) goal.pitch += (1.15 - goal.pitch) * 0.4; };
+  const fly = n => { const s = stars.find(s => s.n === n); if (!s) return; focus = s; prev.copy(locate(s, t.value)); goal.dist = h > w ? 4.6 : 2.6; goal.pitch = 0.42; };
 
   const v = new THREE.Vector3(), ray = new THREE.Vector3();
   const hi = host.querySelector('.hi');
@@ -205,7 +297,7 @@ export function start({ host, spec, label, still, pick, lost }) {
       s.at = [x, y];
       if (left <= 0 || depth > 70) continue;
       const own = s.n === mine, text = s.name + (own && inMap && s.name !== 'Your star' ? ' (you)' : ''), px = s === focus ? 22 : 15;
-      pen.font = '600 ' + px + 'px "Anek Devanagari",system-ui,sans-serif';
+      pen.font = '600 ' + px + 'px Outfit,system-ui,sans-serif';
       const tw = pen.measureText(text).width, ty = y + (s === focus ? Math.min(h * 0.24, 0.2 * h / (2 * Math.tan(Math.PI / 8) * depth) + 34) : 26);
       const box = [x - tw / 2 - 4, ty - px, tw + 8, px + 6];
       if (box[0] < 2 || box[0] + box[2] > w - 2 || used.some(u => box[0] < u[0] + u[2] && box[0] + box[2] > u[0] && box[1] < u[1] + u[3] && box[1] + box[3] > u[1])) continue;
@@ -243,6 +335,7 @@ export function start({ host, spec, label, still, pick, lost }) {
     camera.setViewOffset(w, h, now.sx * w, now.sy * h, w, h);
     camera.updateMatrixWorld();
     sun.visible = halo.visible = !!focus;
+    moveWorlds(focus);
     if (focus) { halo.position.copy(focus.p); halo.scale.setScalar(7 * (0.1 + focus.s.size * 0.006)); halo.quaternion.copy(camera.quaternion); }
     if (focus) { sun.position.copy(focus.p); sun.scale.setScalar(0.1 + focus.s.size * 0.006); sun.rotation.y = t.value * 0.1; col.value.copy(colour(focus.s)); }
     renderer.render(scene, camera);
@@ -290,5 +383,5 @@ export function start({ host, spec, label, still, pick, lost }) {
   mount(host, false);
   requestAnimationFrame(frame);
   const steps = [1, 10, 50];
-  return { mount, set, fly, zoom, speed: () => (speed = steps[(steps.indexOf(speed) + 1) % 3]) };
+  return { mount, set, fly, zoom, count: n => system(n).list.length, speed: () => (speed = steps[(steps.indexOf(speed) + 1) % 3]) };
 }
