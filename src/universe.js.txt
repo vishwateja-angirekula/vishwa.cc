@@ -382,6 +382,5 @@ export function start({ host, spec, label, still, pick, lost }) {
   new IntersectionObserver(x => { seen = x[x.length - 1].isIntersecting; }).observe(el);
   mount(host, false);
   requestAnimationFrame(frame);
-  const steps = [1, 10, 50];
-  return { mount, set, fly, zoom, count: n => system(n).list.length, speed: () => (speed = steps[(steps.indexOf(speed) + 1) % 3]) };
+  return { mount, set, fly, zoom, count: n => system(n).list.length, speed: x => (speed = x) };
 }

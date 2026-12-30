@@ -1,0 +1,137 @@
+// Interactive parts of vishwa.cc, built with React and Base UI (base-ui.com).
+import * as React from 'react';
+import { createPortal } from 'react-dom';
+import { createRoot } from 'react-dom/client';
+import { Button, Dialog, Field, Form, ScrollArea, Select } from 'base-ui';
+
+const h = React.createElement, { useCallback, useEffect, useMemo, useRef, useState } = React;
+const hero = document.querySelector('.hero');
+const still = matchMedia('(prefers-reduced-motion:reduce)').matches;
+const SPEEDS = [{ value: 0, label: 'Paused' }, { value: 1, label: '1× speed' }, { value: 10, label: '10× speed' }, { value: 50, label: '50× speed' }];
+
+const read = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
+const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
+const api = async (path, body) => {
+  const r = await fetch(path, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {});
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || 'Something went wrong. Please try again.');
+  return d;
+};
+
+// every star's look comes from its number, so no two match
+const cache = {};
+const spec = n => cache[n] || (cache[n] = (() => {
+  let s = (n * 48271 + 11) % 2147483647;
+  const r = () => (s = s * 16807 % 2147483647) / 2147483647;
+  r(); r(); r();
+  return { p: 4 + Math.floor(r() * 5), inner: .28 + r() * .27, rot: r() * 6.28, size: 9 + r() * 8, col: 'hsl(' + Math.round([168, 12, 345, 42, 200][Math.floor(r() * 5)] + r() * 20 - 10) + ' ' + Math.round(72 + r() * 25) + '% ' + Math.round(68 + r() * 14) + '%)', moon: r() < .4, ph: r() * 6.28 };
+})());
+const label = r => r.name || 'Your star';
+const StarIcon = ({ n }) => {
+  const s = spec(n), pts = Array.from({ length: s.p * 2 }, (_, i) => { const t = s.rot + i * Math.PI / s.p, q = i % 2 ? 38 * s.inner : 38; return (Math.cos(t) * q).toFixed(1) + ',' + (Math.sin(t) * q).toFixed(1); }).join(' ');
+  return h('svg', { width: 30, height: 30, viewBox: '-50 -50 100 100', 'aria-hidden': true }, h('circle', { r: 47, fill: s.col, opacity: .16 }), h('polygon', { points: pts, fill: s.col }));
+};
+const plural = (n, word) => n.toLocaleString() + ' ' + word + (n === 1 ? '' : 's');
+
+// the three interest planets: their drawings stay in the page, Base UI makes them pressable
+const planets = [...document.querySelectorAll('#orbit li')].map(li => {
+  const slot = li.querySelector('.slot'), svg = slot.innerHTML;
+  slot.textContent = '';
+  return { k: li.dataset.k, title: li.querySelector('h3').textContent, slot, svg, count: li.querySelector('.n') };
+});
+
+let uni = null, press = () => {};
+
+function SpeedSelect({ value, onChange }) {
+  return h(Select.Root, { items: SPEEDS, value, onValueChange: onChange },
+    h(Select.Trigger, { className: 'ctl sel', 'aria-label': 'Speed of time' }, h(Select.Value), h(Select.Icon, { className: 'chev' }, h('svg', { width: 12, height: 8, viewBox: '0 0 12 8', 'aria-hidden': true }, h('path', { d: 'M1 1.5l5 5 5-5', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round' })))),
+    h(Select.Portal, null, h(Select.Positioner, { className: 'pos', side: 'top', sideOffset: 8, alignItemWithTrigger: false },
+      h(Select.Popup, { className: 'pop' }, SPEEDS.map(s => h(Select.Item, { key: s.value, value: s.value, className: 'opt' }, h(Select.ItemText, null, s.label), h(Select.ItemIndicator, { className: 'tick' }, '✓')))))));
+}
+
+function StarList({ list, me, onPick }) {
+  if (!list.length) return null;
+  return h(ScrollArea.Root, { className: 'area' },
+    h(ScrollArea.Viewport, { className: 'view', 'aria-label': 'Visitor stars' }, h(ScrollArea.Content, null, h('ul', { id: 'sky' }, list.map(r =>
+      h('li', { key: r.n }, h(Button, { className: 'star' + (me && r.n === me.n ? ' me' : ''), disabled: !onPick, onClick: () => onPick(r.n) }, h(StarIcon, { n: r.n }), h('span', null, label(r) + (r.name && me && r.n === me.n ? ' (you)' : '')))))))),
+    h(ScrollArea.Scrollbar, { className: 'bar' }, h(ScrollArea.Thumb, { className: 'thumb' })));
+}
+
+function NameForm({ onSave }) {
+  const [errors, setErrors] = useState({}), [busy, setBusy] = useState(false);
+  return h(Form, { className: 'name', errors, onFormSubmit: async v => { setBusy(true); setErrors({}); try { await onSave(v.name); } catch (e) { setErrors({ name: e.message }); setBusy(false); } } },
+    h(Field.Root, { name: 'name', className: 'field' },
+      h(Field.Label, { className: 'lab' }, 'Name your star'),
+      h('div', { className: 'row' }, h(Field.Control, { className: 'inp', required: true, maxLength: 20, autoComplete: 'given-name', placeholder: 'Your name' }), h(Button, { type: 'submit', className: 'go2', disabled: busy, focusableWhenDisabled: true }, 'Name it')),
+      h(Field.Error, { className: 'bad' }),
+      h(Field.Description, { className: 'note' }, 'Everyone can see this name, and you can only set it once. A cookie remembers you next time.')));
+}
+
+function App() {
+  const [data, setData] = useState({ rows: [], total: 0, counts: {}, me: null });
+  const [live, setLive] = useState(false), [open, setOpen] = useState(false), [who, setWho] = useState(''), [speed, setSpeed] = useState(still ? 0 : 1);
+  const [pick, setPick] = useState(null), [hop, setHop] = useState(''), [pickError, setPickError] = useState(null);
+  const { rows, total, counts, me } = data, wanted = useRef(0), key = me ? { n: me.n, token: me.token } : {};
+  const list = useMemo(() => me ? [rows.find(r => r.n === me.n) || { n: me.n, name: me.name }, ...rows.filter(r => r.n !== me.n)] : rows, [rows, me]);
+
+  useEffect(() => {
+    const people = (async () => {
+      let mine = null;
+      if (navigator.cookieEnabled || write('t', 1)) { const old = read('planet'); mine = await api('/api/planets', old && old.token ? { n: old.n, token: old.token } : {}); write('planet', { n: mine.n, token: mine.token }); setPick(mine.pick || null); }
+      const d = await api('/api/planets');
+      setData({ rows: d.planets, total: d.total, counts: d.counts, me: mine });
+    })().catch(() => {});
+    const space = import('/universe.js').then(m => {
+      uni = m.start({ host: hero, spec, label, still, pick: n => press(n), lost: () => { uni = null; hero.classList.remove('live'); hero.classList.add('flat'); setLive(false); setOpen(false); } });
+      hero.classList.add('live');
+      setLive(true);
+      return true;
+    }).catch(() => false);
+    // lift the loading screen once the 3D scene has drawn and the visitors are in
+    Promise.all([space, people]).then(([ok]) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => window.reveal(!ok), 150))));
+  }, []);
+  useEffect(() => { if (uni) uni.set(list, me && me.n); }, [list, me, live]);
+
+  const describe = n => { const r = list.find(r => r.n === n); return r ? label(r) + (r.name ? ', visitor ' + n.toLocaleString() + (me && n === me.n ? ' (you)' : '') : '') + '. ' + plural(uni.count(n), 'planet') + ' in orbit' : ''; };
+  const go = n => {
+    if (!uni) return;
+    setWho(n ? describe(n) : 'Drag to look around, pinch or scroll to zoom. Tap a star to see its planets.');
+    if (open) { if (n) uni.fly(n); } else { wanted.current = n || 0; setOpen(true); }
+  };
+  press = go;
+  const stage = useCallback(node => { if (node && uni) { uni.mount(node, true); if (wanted.current) uni.fly(wanted.current); } }, []);
+  const toggle = o => { if (!o && uni) uni.mount(hero, false); setOpen(o); };
+  useEffect(() => {
+    const el = hero, touch = e => { if (e.touches.length === 2 && uni) { e.preventDefault(); press(); } };
+    el.addEventListener('touchstart', touch, { passive: false });
+    return () => { el.removeEventListener('touchstart', touch); };
+  }, []);
+
+  const choose = async k => {
+    if (pick) return;
+    setHop(k); setPickError(null);
+    try { if (!me) throw new Error('Your browser is blocking cookies, so this visit can’t be counted.'); const d = await api('/api/visits/' + k, key); setPick(d.pick); setData(s => ({ ...s, counts: d.counts })); }
+    catch (e) { setPickError({ k, text: e.message }); }
+  };
+  const save = async name => { const d = await api('/api/name', { ...key, name }); setData(s => ({ ...s, me: { ...s.me, name: d.name }, rows: [{ n: s.me.n, name: d.name }, ...s.rows.filter(r => r.n !== s.me.n)] })); };
+
+  return h(React.Fragment, null,
+    createPortal(h(React.Fragment, null,
+      total > 0 && h('a', { id: 'total', href: '#visitors' }, (me && me.back && me.name ? 'Welcome back, ' + me.name + '. ' : '') + plural(total, 'visitor') + ' so far' + (me && !me.name ? '. Name your star' : '')),
+      live && h(Button, { className: 'go2', onClick: () => go() }, 'Fly to the stars')), document.getElementById('hero-ui')),
+    planets.map(p => h(React.Fragment, { key: p.k },
+      createPortal(h(Button, { className: 'pl' + (pick && pick !== p.k ? ' no' : '') + (hop === p.k ? ' go' : ''), 'aria-label': 'Visit ' + p.title, disabled: !!pick, onClick: () => choose(p.k), dangerouslySetInnerHTML: { __html: p.svg } }), p.slot),
+      createPortal(pickError && pickError.k === p.k ? pickError.text : counts[p.k] === undefined ? '\u00a0' : (counts[p.k] === 0 ? 'No visitors yet' : plural(counts[p.k], 'visitor')) + (pick === p.k ? ', including you' : ''), p.count))),
+    createPortal(h(React.Fragment, null,
+      h('p', { 'aria-live': 'polite' }, me ? (me.name ? 'The star ' + me.name + ' is yours. You’re visitor ' + me.n.toLocaleString() + '.' : 'You’re visitor ' + me.n.toLocaleString() + '. Add your name so everyone can see your star.') : 'Add your name to light a star of your own.'),
+      me && !me.name && h(NameForm, { onSave: save }),
+      live && h(Button, { className: 'go2', onClick: () => go() }, 'Fly to the stars'),
+      h(StarList, { list, me, onPick: live ? go : null })), document.getElementById('stars-ui')),
+    h(Dialog.Root, { open, onOpenChange: toggle },
+      h(Dialog.Portal, null, h(Dialog.Popup, { id: 'map', initialFocus: () => document.querySelector('#map .uni') || true },
+        h('div', { className: 'stage', ref: stage }),
+        h('div', { className: 'top' }, h(Dialog.Title, { className: 'sr' }, 'Star map'), h(Dialog.Description, { id: 'who', 'aria-live': 'polite' }, who), h(Dialog.Close, { className: 'ctl' }, 'Close')),
+        h('div', { className: 'low' }, h(Button, { className: 'ctl', 'aria-label': 'Zoom out', onClick: () => uni.zoom(1.7) }, '−'), me && h(Button, { className: 'ctl', onClick: () => go(me.n) }, 'My star'), h(Button, { className: 'ctl', 'aria-label': 'Zoom in', onClick: () => uni.zoom(.6) }, '+'),
+          h(SpeedSelect, { value: speed, onChange: v => { setSpeed(v); if (uni) uni.speed(v); } }))))));
+}
+createRoot(document.getElementById('app')).render(h(App));

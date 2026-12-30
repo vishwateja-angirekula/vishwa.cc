@@ -1,5 +1,6 @@
 import html from './index.html';
 import universe from './universe.js.txt';
+import app from './app.js.txt';
 
 const KINDS = ['building', 'learning', 'exploring'];
 export default { async fetch(request, env) {
@@ -46,7 +47,7 @@ export default { async fetch(request, env) {
     return json({ error: 'Not found' }, 404);
   }
   if (path === '/about' || path === '/about/') return Response.redirect(new URL('/', url).toString(), 302);
-  if (path === '/universe.js') return new Response(universe, { headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'public, max-age=60', 'x-content-type-options': 'nosniff' } });
+  if (path === '/universe.js' || path === '/app.js') return new Response(path === '/app.js' ? app : universe, { headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'public, max-age=60', 'x-content-type-options': 'nosniff' } });
   if (path !== '/') return new Response('Not found', { status: 404 });
   return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=60', 'x-content-type-options': 'nosniff' } });
 } };

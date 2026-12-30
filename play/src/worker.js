@@ -1,5 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import html from './play.html';
+import app from './app.js.txt';
 
 const CODE = /^[A-HJ-NP-Z2-9]{5}$/;
 export default {
@@ -12,11 +13,25 @@ export default {
       if (!CODE.test(room)) return new Response('Bad room', { status: 400 });
       return env.ROOMS.getByName(room).fetch(request);
     }
+    if (url.pathname === '/play/app.js') return new Response(app, { headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'public, max-age=60', 'x-content-type-options': 'nosniff' } });
+    if (url.pathname === '/play/health') return Response.json({ relay: (await iceServers(env)).some(s => [].concat(s.urls).some(u => u.startsWith('turn'))) }, { headers: { 'cache-control': 'public, max-age=60' } });
     if (url.pathname === '/play/') return Response.redirect(url.origin + '/play', 302);
     if (url.pathname !== '/play') return new Response('Not found', { status: 404 });
     return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=60', 'x-content-type-options': 'nosniff' } });
   }
 };
+
+// Cloudflare STUN, plus a two-hour relay login for networks that block direct links
+async function iceServers(env) {
+  const stun = [{ urls: ['stun:stun.cloudflare.com:3478'] }];
+  if (!env.TURN_KEY_ID || !env.TURN_KEY_API_TOKEN) return stun;
+  try {
+    const r = await fetch('https://rtc.live.cloudflare.com/v1/turn/keys/' + env.TURN_KEY_ID + '/credentials/generate-ice-servers', {
+      method: 'POST', headers: { authorization: 'Bearer ' + env.TURN_KEY_API_TOKEN, 'content-type': 'application/json' }, body: '{"ttl":7200}' });
+    if (!r.ok) console.error('TURN login failed', r.status);
+    return r.ok ? (await r.json()).iceServers : stun;
+  } catch (e) { console.error('TURN login failed', String(e)); return stun; }
+}
 
 // A room only introduces two browsers to each other. It never sees or stores the game.
 export class Room extends DurableObject {
@@ -36,7 +51,7 @@ export class Room extends DurableObject {
     server.serializeAttachment({ side, id });
     const peer = this.peer(side);
     if (peer) {
-      const ready = JSON.stringify({ t: 'ready', ice: await this.ice() });
+      const ready = JSON.stringify({ t: 'ready', ice: await iceServers(this.env) });
       server.send(ready);
       peer.send(ready);
     } else server.send('{"t":"wait"}');
@@ -44,16 +59,6 @@ export class Room extends DurableObject {
   }
   peer(side) {
     return this.ctx.getWebSockets().find(w => w.readyState === 1 && w.deserializeAttachment()?.side === (side === 'X' ? 'O' : 'X'));
-  }
-  // short-lived relay login, only once both players are here
-  async ice() {
-    const stun = [{ urls: ['stun:stun.cloudflare.com:3478'] }];
-    if (!this.env.TURN_KEY_ID || !this.env.TURN_KEY_API_TOKEN) return stun;
-    try {
-      const r = await fetch('https://rtc.live.cloudflare.com/v1/turn/keys/' + this.env.TURN_KEY_ID + '/credentials/generate-ice-servers', {
-        method: 'POST', headers: { authorization: 'Bearer ' + this.env.TURN_KEY_API_TOKEN, 'content-type': 'application/json' }, body: '{"ttl":7200}' });
-      return r.ok ? (await r.json()).iceServers : stun;
-    } catch { return stun; }
   }
   webSocketMessage(ws, text) {
     if (typeof text !== 'string' || text.length > 20000) return ws.close(1009, 'too big');

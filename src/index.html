@@ -6,10 +6,11 @@
 <meta name="description" content="Vishwa's small corner of the universe.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300..700&family=Unbounded:wght@400..700&family=Rozha+One&display=swap">
+<script type="importmap">{"imports":{"react":"https://esm.sh/react@19.3.1","react-dom":"https://esm.sh/react-dom@19.3.1?external=react","react-dom/client":"https://esm.sh/react-dom@19.3.1/client?external=react,react-dom","base-ui":"https://esm.sh/@base-ui/react@1.10.0?bundle&external=react,react-dom&exports=Button,Dialog,Field,Form,OTPField,ScrollArea,Select"}}</script>
 <style>
 :root{--night:#06302f;--deep:#042221;--coral:#ff6f52;--blush:#ffdccf;--sea:#7fd6c2;--ink:#3a120b}
 *{box-sizing:border-box;min-width:0}
-html{scroll-behavior:smooth}
+html{scroll-behavior:smooth;scrollbar-color:#2f8f80 #042221}
 body{margin:0;color-scheme:dark;background:var(--night);color:var(--blush);font:17px/1.6 Outfit,system-ui,sans-serif;overflow-x:clip}
 h1,h2,h3{font-family:Unbounded,system-ui,sans-serif;font-weight:500;letter-spacing:-.03em;line-height:1.15;margin:0;text-wrap:balance}
 h2{font-size:clamp(24px,3.6vw,36px)}
@@ -19,8 +20,8 @@ a:focus-visible{outline:3px solid var(--sea);outline-offset:4px}
 .wrap{max-width:1160px;margin:auto;padding-inline:max(5vw,20px)}
 .note{font-size:14px;opacity:.85}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation:none!important;transition:none!important}}
-.hero{position:relative;min-height:min(100svh,820px);overflow:hidden;background:linear-gradient(var(--deep),#0b4a47)}
-.hero>svg{position:absolute;inset:0;width:100%;height:100%}
+.hero{position:relative;min-height:min(100svh,960px);overflow:hidden;background:#031b1b}
+.hero>svg{position:absolute;inset:0;width:100%;height:100%;display:none}.hero.flat>svg{display:block}#hero-ui{min-height:104px}
 nav{position:relative;display:flex;justify-content:space-between;align-items:center;padding-block:14px}
 nav a{display:inline-flex;align-items:center;min-height:44px;text-decoration:none;font-weight:600}
 nav div{display:flex;gap:clamp(13px,3.6vw,22px)}
@@ -39,41 +40,46 @@ nav div{display:flex;gap:clamp(13px,3.6vw,22px)}
 #orbit svg{display:block;width:min(100%,210px);height:auto;margin-bottom:14px}
 #orbit h3{font-size:19px;margin-bottom:6px}
 @media(max-width:700px){#orbit ul{grid-template-columns:minmax(0,1fr);gap:26px}#orbit li{display:grid;grid-template-columns:96px minmax(0,1fr);gap:18px;align-items:center}#orbit svg{margin:0}}
-.pl{appearance:none;background:none;border:0;padding:0;margin:0;cursor:pointer;display:block;width:min(100%,210px);border-radius:50%;transition:transform .25s}.pl:hover{transform:scale(1.05)}.pl:active{transform:scale(.95)}.pl:focus-visible{outline:3px solid var(--sea);outline-offset:4px}.pl.go svg{animation:hop .7s}@keyframes hop{40%{transform:translateY(-12px) rotate(14deg)}}#orbit .n{color:var(--sea);font-weight:600;margin-top:6px}
+.pl{appearance:none;background:none;border:0;padding:0;margin:0;cursor:pointer;display:block;width:min(100%,210px);border-radius:50%;transition:transform .25s}.pl:not([data-disabled]):hover{transform:scale(1.05)}.pl:active{transform:scale(.95)}.pl:focus-visible{outline:3px solid var(--sea);outline-offset:4px}.pl.go svg{animation:hop .7s}@keyframes hop{40%{transform:translateY(-12px) rotate(14deg)}}#orbit .n{color:var(--sea);font-weight:600;margin-top:6px}
 #total{display:inline-flex;align-items:center;min-height:44px;margin-top:8px;font-weight:600;color:var(--sea);text-underline-offset:4px}#total[hidden]{display:none}
-#near g[data-n]{cursor:pointer}#near text{font:600 16px Outfit,system-ui,sans-serif;fill:#ffdccf;stroke:#042221;stroke-width:5px;stroke-linejoin:round;paint-order:stroke;text-anchor:middle}#near .me text{fill:#7fd6c2}
-.tw{animation:tw 3.5s ease-in-out infinite alternate}@keyframes tw{from{opacity:.65}}
 .go2{font:inherit;font-weight:600;min-height:46px;padding:0 20px;border:0;border-radius:8px;background:var(--sea);color:var(--deep);cursor:pointer}
-.go2:focus-visible,#map button:focus-visible,#sky button:focus-visible{outline:3px solid var(--blush);outline-offset:3px}
+.go2:focus-visible,.ctl:focus-visible,.star:focus-visible,.inp:focus-visible,.view:focus-visible{outline:3px solid var(--blush);outline-offset:3px}
 .hi .go2{display:block;margin-top:6px}
-.pl:disabled{cursor:default;transform:none}.pl.no{opacity:.4}
+.pl[data-disabled]{cursor:default;transform:none}.pl.no{opacity:.4}
 #visitors{background:var(--deep);padding-block:clamp(48px,7vw,88px)}
 #visitors p{margin-top:12px}#visitors .go2{margin-top:22px}
-#name{display:flex;flex-wrap:wrap;align-items:end;gap:10px;margin-top:22px}#name[hidden]{display:none}
-#name label{display:grid;gap:6px;font-weight:600;flex:0 1 280px}
-#name input{font:inherit;font-weight:400;min-height:46px;padding:0 14px;border:2px solid var(--sea);border-radius:8px;background:var(--night);color:var(--blush);width:100%}
-#name input:focus-visible{outline:3px solid var(--blush);outline-offset:3px}
-#name .go2{margin:0}#name .note{flex-basis:100%;margin:0}
-#sky{list-style:none;margin:28px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:6px 18px}
-#sky button{font:inherit;color:inherit;background:none;border:0;padding:0;min-height:44px;display:flex;align-items:center;gap:8px;cursor:pointer;text-align:start;overflow-wrap:anywhere}
-#sky button:hover{text-decoration:underline;text-underline-offset:4px}#sky .me{color:var(--sea);font-weight:600}#sky svg{flex:none}
-#map{width:100%;height:100dvh;max-width:none;max-height:none;margin:0;padding:0;border:0;background:var(--deep);color:var(--blush);overflow:hidden}
-#cv{display:block;width:100%;height:100%;touch-action:none;cursor:grab}
-#map div{position:absolute;left:16px;right:16px;display:flex;gap:10px;align-items:center;pointer-events:none}
-#map .top{top:14px;justify-content:space-between}#map .low{bottom:calc(18px + env(safe-area-inset-bottom,0px));justify-content:center}
-#map button{flex:none;pointer-events:auto;font:600 17px Outfit,system-ui,sans-serif;min-width:48px;min-height:48px;padding:0 16px;border:0;border-radius:8px;background:var(--blush);color:var(--ink);cursor:pointer}
-#who{margin:0;text-shadow:0 0 6px #042221,0 0 6px #042221}
-.live>svg,.live>#cv{display:none!important}.uni{position:absolute;inset:0;overflow:hidden;touch-action:pan-y;cursor:grab;outline:0}#map .uni{touch-action:none}.uni:active{cursor:grabbing}.uni canvas{position:absolute;inset:0;width:100%!important;height:100%!important}
-.hero.live{min-height:min(100svh,960px)}.live .hi{pointer-events:none;text-shadow:0 0 14px #031b1b,0 0 5px #031b1b}.live .hi a,.live .hi button{pointer-events:auto}.live .go2{text-shadow:none}
-#sp{display:none}.live #sp{display:block}
-#hello{background:var(--blush);color:var(--ink);padding-block:clamp(48px,7vw,88px)}
-#hello ul{list-style:none;padding:0;margin:28px 0 20px;border-top:2px solid}
-#hello li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 20px;padding:14px 0;border-bottom:2px solid;font-size:19px}
-#hello b{font:500 19px/1.4 Unbounded,sans-serif}
+.go2:hover,.ctl:hover{filter:brightness(1.08)}.go2:active,.ctl:active{transform:translateY(1px)}.go2[data-disabled]{opacity:.6}
+.name{margin-top:22px}.field{display:grid;gap:8px;max-width:480px}.lab{font-weight:600}.row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px}
+#visitors .row .go2,#visitors .field p{margin:0}
+.inp{font:inherit;min-height:46px;padding:0 14px;border:2px solid var(--sea);border-radius:8px;background:var(--night);color:var(--blush);width:100%}.inp[data-invalid]{border-color:var(--coral)}.bad{color:#ff9a7c;font-weight:600}
+.area{position:relative;margin-top:28px;border:2px solid #17514d;border-radius:12px;overflow:hidden}
+.view{max-height:292px;overscroll-behavior:contain;border-radius:10px}
+#sky{list-style:none;margin:0;padding:10px 26px 10px 14px;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,180px),1fr));gap:4px 18px}
+.star{font:inherit;color:inherit;background:none;border:0;padding:0;min-height:44px;width:100%;display:flex;align-items:center;gap:8px;cursor:pointer;text-align:start;overflow-wrap:anywhere;border-radius:8px}.star:not([data-disabled]):hover{text-decoration:underline;text-underline-offset:4px}.star[data-disabled]{cursor:default}.star.me{color:var(--sea);font-weight:600}.star svg{flex:none}
+.bar{width:10px;margin:8px 6px;border-radius:5px;background:#0b3a38;display:flex;justify-content:center}.thumb{width:100%;border-radius:5px;background:var(--sea)}.bar[data-orientation=vertical]::before{content:'';position:absolute;inset:0 -8px}
+#map{position:fixed;inset:0;height:100dvh;z-index:10;background:#031b1b;color:var(--blush);overflow:hidden;outline:0}
+.stage{position:absolute;inset:0}
+.top,.low{position:absolute;left:16px;right:16px;display:flex;gap:10px;align-items:center;pointer-events:none}.top{top:14px;justify-content:space-between}.low{bottom:calc(18px + env(safe-area-inset-bottom,0px));justify-content:center}@media(max-width:430px){.low{left:8px;right:8px;gap:7px}.low .ctl{padding:0 12px}}
+.ctl{flex:none;pointer-events:auto;font:600 17px Outfit,system-ui,sans-serif;min-width:48px;min-height:48px;padding:0 16px;border:0;border-radius:8px;background:var(--blush);color:var(--ink);cursor:pointer}
+#who{margin:0;text-shadow:0 0 6px #042221,0 0 6px #042221}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.sel{display:flex;align-items:center;gap:9px}.chev{display:flex;transition:transform .15s}.sel[data-popup-open] .chev{transform:rotate(180deg)}
+.pos{z-index:20;outline:0}.pop{background:var(--blush);color:var(--ink);border-radius:10px;padding:6px;min-width:var(--anchor-width);font:600 16px Outfit,system-ui,sans-serif;box-shadow:0 10px 30px #0008;outline:0;transition:opacity .12s,transform .12s;transform-origin:var(--transform-origin)}.pop[data-starting-style],.pop[data-ending-style]{opacity:0;transform:scale(.96)}
+.opt{display:flex;justify-content:space-between;align-items:center;gap:16px;min-height:44px;padding:0 12px;border-radius:7px;cursor:pointer;outline:0;user-select:none}.opt[data-highlighted]{background:var(--ink);color:var(--blush)}
+.uni{animation:arrive .9s ease-out both}@keyframes arrive{from{opacity:0}}.uni{position:absolute;inset:0;overflow:hidden;touch-action:pan-y;cursor:grab;outline:0}#map .uni{touch-action:none}.uni:active{cursor:grabbing}.uni canvas{position:absolute;inset:0;width:100%!important;height:100%!important}
+.live .hi{pointer-events:none;text-shadow:0 0 14px #031b1b,0 0 5px #031b1b}.live .hi a,.live .hi button{pointer-events:auto}.live .go2{text-shadow:none}
 footer{background:var(--deep);padding-block:26px}
+#load{position:fixed;inset:0;z-index:50;display:grid;place-content:center;justify-items:center;gap:26px;background:#031b1b;color:#ffdccf;font:600 17px Outfit,system-ui,sans-serif;transition:opacity .5s}#load.bye{opacity:0;pointer-events:none}
+.orb{width:84px;height:84px;border-radius:50%;background:#000;box-shadow:0 0 0 3px #ffdccf,0 0 34px 6px #ff6f52aa;position:relative}.orb::before{content:'';position:absolute;inset:-26px;border-radius:50%;border:3px solid #17514d;border-top-color:#7fd6c2;animation:turn 1.1s linear infinite}@keyframes turn{to{transform:rotate(360deg)}}
 </style>
+<noscript><style>#load{display:none}.hero>svg{display:block!important}</style></noscript>
 </head>
 <body>
+<div id="load" role="status"><div class="orb"></div><span>Loading</span></div>
+<script>
+// the page shows once the 3D scene and visitors are ready, or after 12 seconds whatever happens
+var shown=false;function reveal(flat){if(shown)return;shown=true;if(flat)document.querySelector('.hero').classList.add('flat');var l=document.getElementById('load');l.className='bye';setTimeout(function(){l.remove()},600)}
+setTimeout(function(){reveal(!document.querySelector('.hero.live'))},12000);
+</script>
 <header class="hero">
 <svg viewBox="0 0 1200 820" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
 <defs><radialGradient id="g"><stop offset=".35" stop-color="#ff6f52" stop-opacity=".5"/><stop offset="1" stop-color="#ff6f52" stop-opacity="0"/></radialGradient>
@@ -83,11 +89,10 @@ footer{background:var(--deep);padding-block:26px}
 <g transform="rotate(-9 600 620)"><g id="ring" fill="none"><ellipse cx="600" cy="620" rx="330" ry="46" stroke="url(#p)" stroke-width="34"/></g></g>
 <circle cx="600" cy="620" r="140" stroke="url(#p)" stroke-width="16"/>
 <g transform="rotate(-9 600 620)"><g clip-path="url(#f)"><use href="#ring"/></g></g>
-<g id="near"></g>
 </svg>
 <div class="wrap">
-<nav aria-label="Main"><a href="#about" lang="hi" style="font:26px 'Rozha One',serif">विश्व</a><div><a href="#about">About</a><a href="#orbit">Interests</a><a href="#hello">Contact</a><a href="/play">Play</a></div></nav>
-<div class="hi"><h1>Hi, I’m Vishwa.</h1><p>The name is Sanskrit for “universe”. This is the small corner of it that’s mine.</p><a id="total" href="#visitors" hidden></a><button class="go2" id="fly" type="button">Fly to the stars</button></div>
+<nav aria-label="Main"><a href="#about" lang="hi" style="font:26px 'Rozha One',serif">विश्व</a><div><a href="#about">About</a><a href="#orbit">Interests</a><a href="/play">Play</a></div></nav>
+<div class="hi"><h1>Hi, I’m Vishwa.</h1><p>The name is Sanskrit for “universe”. This is the small corner of it that’s mine.</p><div id="hero-ui"></div></div>
 </div>
 </header>
 <main>
@@ -101,126 +106,19 @@ footer{background:var(--deep);padding-block:26px}
 <h2>What I orbit around</h2>
 <p style="margin-top:12px">Pick one planet to visit. You only get one, so choose well.</p>
 <ul>
-<li><button class="pl" id="go-building" data-p="building" aria-label="Visit Building"><svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="84" fill="#7fd6c2"/><path d="M24 78q40-26 74-4t84-6q4 18 2 34-46 22-84 4t-83 10q-2-20 7-38z" fill="#c4f0e4"/><path d="M130 22a84 84 0 0 1-50 160 84 84 0 1 0 50-160z" fill="#2f8f80" opacity=".6"/></svg></button><div><h3>Building</h3><p>Small, useful things that do one job well.</p><p class="n" id="n-building" aria-live="polite">&nbsp;</p></div></li>
-<li><button class="pl" id="go-learning" data-p="learning" aria-label="Visit Learning"><svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="84" fill="#ffdccf"/><g fill="#eeb29f"><circle cx="70" cy="72" r="18"/><circle cx="112" cy="118" r="26"/><circle cx="62" cy="132" r="10"/><circle cx="122" cy="58" r="9"/></g><path d="M130 22a84 84 0 0 1-50 160 84 84 0 1 0 50-160z" fill="#b8705d" opacity=".5"/></svg></button><div><h3>Learning</h3><p>Following a question further than strictly necessary.</p><p class="n" id="n-learning" aria-live="polite">&nbsp;</p></div></li>
-<li><button class="pl" id="go-exploring" data-p="exploring" aria-label="Visit Exploring"><svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="84" fill="#ff6f52"/><path d="M20 120q50-40 90-14t74-14v26q-40 32-78 10t-82 18z" fill="#ffb59c"/><path d="M130 22a84 84 0 0 1-50 160 84 84 0 1 0 50-160z" fill="#8f2119" opacity=".5"/></svg></button><div><h3>Exploring</h3><p>New places, new ideas and the long way home.</p><p class="n" id="n-exploring" aria-live="polite">&nbsp;</p></div></li>
+<li data-k="building"><div class="slot"><svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="84" fill="#7fd6c2"/><path d="M24 78q40-26 74-4t84-6q4 18 2 34-46 22-84 4t-83 10q-2-20 7-38z" fill="#c4f0e4"/><path d="M130 22a84 84 0 0 1-50 160 84 84 0 1 0 50-160z" fill="#2f8f80" opacity=".6"/></svg></div><div><h3>Building</h3><p>Small, useful things that do one job well.</p><p class="n" aria-live="polite"></p></div></li>
+<li data-k="learning"><div class="slot"><svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="84" fill="#ffdccf"/><g fill="#eeb29f"><circle cx="70" cy="72" r="18"/><circle cx="112" cy="118" r="26"/><circle cx="62" cy="132" r="10"/><circle cx="122" cy="58" r="9"/></g><path d="M130 22a84 84 0 0 1-50 160 84 84 0 1 0 50-160z" fill="#b8705d" opacity=".5"/></svg></div><div><h3>Learning</h3><p>Following a question further than strictly necessary.</p><p class="n" aria-live="polite"></p></div></li>
+<li data-k="exploring"><div class="slot"><svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="84" fill="#ff6f52"/><path d="M20 120q50-40 90-14t74-14v26q-40 32-78 10t-82 18z" fill="#ffb59c"/><path d="M130 22a84 84 0 0 1-50 160 84 84 0 1 0 50-160z" fill="#8f2119" opacity=".5"/></svg></div><div><h3>Exploring</h3><p>New places, new ideas and the long way home.</p><p class="n" aria-live="polite"></p></div></li>
 </ul>
 <p class="note">Sample interests.</p>
 </div></section>
 <section id="visitors"><div class="wrap">
 <h2>The visitors’ stars</h2>
-<p id="mine" aria-live="polite">Add your name to light a star of your own.</p>
-<form id="name" hidden><label for="nm">Name your star<input id="nm" maxlength="20" autocomplete="given-name" placeholder="Your name" required></label><button class="go2" id="nb">Name it</button><p class="note" id="nh" aria-live="polite">Everyone can see this name, and you can only set it once. A cookie remembers you next time.</p></form>
-<button class="go2" id="fly2" type="button">Fly to the stars</button>
-<ul id="sky"></ul>
-<p class="note" id="older"></p>
-</div></section>
-<section id="hello"><div class="wrap">
-<h2>Say hello</h2>
-<ul><li><b>GitHub</b><a href='https://github.com/vishwateja-angirekula' target='_blank' rel='noopener'>vishwateja-angirekula</a></li></ul>
+<div id="stars-ui"></div>
 </div></section>
 </main>
 <footer><div class="wrap">Vishwa · vishwa.cc</div></footer>
-<dialog id="map" aria-label="Star map"><canvas id="cv" tabindex="0" aria-label="Map of visitor stars. Arrow keys move, plus and minus zoom."></canvas>
-<div class="top"><p id="who" aria-live="polite"></p><button id="mx" type="button">Close</button></div>
-<div class="low"><button id="zo" type="button" aria-label="Zoom out">−</button><button id="ms" type="button">My star</button><button id="zi" type="button" aria-label="Zoom in">+</button><button id="sp" type="button" aria-label="Speed of time, 1 times">1×</button></div></dialog>
-<script>
-{
-const $=i=>document.getElementById(i),get=k=>{try{return localStorage.getItem(k)}catch{return null}},set=(k,v)=>{try{localStorage.setItem(k,v);return true}catch{return false}};
-const api=async(path,body)=>{const r=await fetch(path,body?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Something went wrong');return d};
-const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
-const still=matchMedia('(prefers-reduced-motion:reduce)');
-const kinds=['building','learning','exploring'],btn=k=>$('go-'+k);
-let me=null,rows=[],total=0,counts={},pick=null;
-const key=()=>me&&me.token?{n:me.n,token:me.token}:{};
-const drawPicks=()=>{for(const k of kinds){const n=counts[k];if(n===undefined)continue;
-$('n-'+k).textContent=(n===0?'No visitors yet':n.toLocaleString()+(n===1?' visitor':' visitors'))+(pick===k?', including you':'');
-btn(k).disabled=!!pick;btn(k).classList.toggle('no',!!pick&&pick!==k)}};
-// every star's look comes from its number, so no two match
-const cache={};
-const spec=n=>cache[n]||(cache[n]=(()=>{let s=(n*48271+11)%2147483647;const r=()=>(s=s*16807%2147483647)/2147483647;r();r();r();
-return{p:4+Math.floor(r()*5),inner:.28+r()*.27,rot:r()*6.28,size:9+r()*8,col:'hsl('+Math.round([168,12,345,42,200][Math.floor(r()*5)]+r()*20-10)+' '+Math.round(72+r()*25)+'% '+Math.round(68+r()*14)+'%)',moon:r()<.4,ph:r()*6.28}})());
-const pts=(s,R)=>Array.from({length:s.p*2},(_,i)=>{const t=s.rot+i*Math.PI/s.p,q=i%2?R*s.inner:R;return[Math.cos(t)*q,Math.sin(t)*q]});
-const starShape=(n,R)=>{const s=spec(n);return '<circle r="'+R*1.25+'" fill="'+s.col+'" opacity=".16"/><polygon points="'+pts(s,R).map(p=>p[0].toFixed(1)+','+p[1].toFixed(1)).join(' ')+'" fill="'+s.col+'"/>'+(s.moon?'<circle cx="'+R*.95+'" cy="'+-R*.7+'" r="'+R*.13+'" fill="'+s.col+'"/>':'')};
-const label=r=>r.name||'Your star',all=()=>me&&!rows.some(r=>r.n===me.n)?[{n:me.n,name:me.name}].concat(rows):rows;
-let near=[],uni=null;
-const drawNear=()=>{const box=document.querySelector('.hero>svg').getBoundingClientRect();if(!box.width)return;
-const k=Math.max(box.width/1200,box.height/820),half=box.width/k/2;
-let spots=[[290,415],[-300,475],[335,740],[-335,770],[440,500],[-450,600],[470,650],[250,300],[430,260]].filter(p=>Math.abs(p[0])+75<half);const small=spots.length<4;
-if(small)spots=[[-140,448],[140,448],[-65,385],[85,380]].slice(0,k<.95?2:4);
-$('near').innerHTML=near.slice(0,spots.length).map((r,i)=>{const R=spec(r.n).size*1.5,t=label(r),l=small&&[...t].length>11?[...t].slice(0,10).join('')+'…':t;
-return '<g data-n="'+r.n+'" transform="translate('+(600+spots[i][0])+' '+spots[i][1]+')"'+(me&&r.n===me.n?' class="me"':'')+'><circle r="34" fill="transparent"/><g class="tw" style="animation-delay:-'+i*1.3+'s">'+starShape(r.n,R)+'</g><text y="'+(R+20)+'" style="font-size:'+Math.round(16/k)+'px">'+esc(l)+'</text></g>'}).join('')};
-addEventListener('resize',drawNear);
-const drawSky=()=>{if(!total)return;
-const mine=me&&(rows.find(r=>r.n===me.n)||{n:me.n,name:me.name||null});if(mine&&mine.name)me.name=mine.name;
-$('total').textContent=(me&&me.back&&me.name?'Welcome back, '+me.name+'. ':'')+total.toLocaleString()+(total===1?' visitor so far':' visitors so far')+(mine&&!mine.name?'. Name your star':'');$('total').hidden=false;
-$('mine').textContent=mine?(mine.name?'The star '+mine.name+' is yours. You’re visitor '+me.n.toLocaleString()+'.':'You’re visitor '+me.n.toLocaleString()+'. Add your name so everyone can see your star.'):'Add your name to light a star of your own.';
-$('name').hidden=!mine||!!mine.name;$('ms').hidden=!mine;
-near=(mine?[mine]:[]).concat(rows.filter(r=>!mine||r.n!==mine.n));const list=near.slice(0,120);
-$('sky').innerHTML=list.map(r=>{const own=mine&&r.n===mine.n;return '<li><button type="button" data-n="'+r.n+'"'+(own?' class="me"':'')+'><svg width="30" height="30" viewBox="-50 -50 100 100" aria-hidden="true">'+starShape(r.n,38)+'</svg>'+esc(label(r))+(own&&r.name?' (you)':'')+'</button></li>'}).join('');
-$('older').textContent=near.length>list.length?'Showing the newest '+list.length+' names.':'';drawNear();if(uni)uni.set(near,me&&me.n)};
-const load=async()=>{const d=await api('/api/planets');rows=d.planets;total=d.total;counts=d.counts};
-const ready=(async()=>{try{me=JSON.parse(get('planet'))}catch{}
-if(navigator.cookieEnabled||set('t','1')){me=await api('/api/planets',key());set('planet',JSON.stringify({n:me.n,token:me.token}));pick=me.pick||null}else me=null;
-await load();drawPicks();drawSky()})();
-ready.catch(()=>{});
-for(const k of kinds)btn(k).addEventListener('click',async()=>{if(pick)return;
-const el=btn(k);el.classList.remove('go');void el.offsetWidth;el.classList.add('go');for(const x of kinds)btn(x).disabled=true;
-try{await ready;if(!me)throw new Error('Your browser is blocking cookies, so this visit can’t be counted.');
-const d=await api('/api/visits/'+k,key());pick=d.pick;counts=d.counts;drawPicks()}
-catch(e){for(const x of kinds)btn(x).disabled=false;$('n-'+k).textContent=e.message}});
-$('name').addEventListener('submit',async e=>{e.preventDefault();$('nb').disabled=true;
-try{const d=await api('/api/name',{...key(),name:$('nm').value});me.name=d.name;rows=[{n:me.n,name:d.name}].concat(rows.filter(r=>r.n!==me.n));drawSky()}
-catch(x){$('nh').textContent=x.message}
-$('nb').disabled=false});
-// star map
-const map=$('map'),cv=$('cv'),cx=cv.getContext('2d'),cam={x:0,y:0,z:1};let trip=null,raf=0,W=1,H=1;
-const pos=n=>{const t=n*2.399963,r=85*Math.sqrt(n+4);return[Math.cos(t)*r,Math.sin(t)*r]};
-const clampZ=z=>Math.min(12,Math.max(.1,z));
-const size=()=>{const d=Math.min(devicePixelRatio||1,2);W=cv.clientWidth||1;H=cv.clientHeight||1;cv.width=W*d;cv.height=H*d;cx.setTransform(d,0,0,d,0,0)};
-const zoomAt=(px,py,f)=>{trip=null;const z=clampZ(cam.z*f);cam.x+=(px-W/2)*(1/cam.z-1/z);cam.y+=(py-H/2)*(1/cam.z-1/z);cam.z=z};
-const go=(x,y,z)=>{if(still.matches)Object.assign(cam,{x,y,z});else trip={t:performance.now(),a:{...cam},b:{x,y,z}}};
-const visit=n=>{const r=all().find(r=>r.n===n);if(!r)return;const p=pos(n);if(uni)uni.fly(n);else go(p[0],p[1],5);$('who').textContent=label(r)+(r.name?', visitor '+n.toLocaleString():'')+(r.name&&me&&n===me.n?' (you)':'')+(uni?'. '+uni.count(n)+(uni.count(n)===1?' planet':' planets')+' in orbit':'')};
-const dot=(x,y,r,c,al)=>{cx.globalAlpha=al;cx.fillStyle=c;cx.beginPath();cx.arc(x,y,r,0,7);cx.fill();cx.globalAlpha=1};
-const frame=now=>{
-if(trip){const t=Math.min((now-trip.t)/1500,1),e=t<.5?4*t*t*t:1-Math.pow(2-2*t,3)/2,A=trip.a,B=trip.b;cam.x=A.x+(B.x-A.x)*e;cam.y=A.y+(B.y-A.y)*e;cam.z=A.z*Math.pow(B.z/A.z,e);if(t>=1)trip=null}
-const z=cam.z,sx=x=>(x-cam.x)*z+W/2,sy=y=>(y-cam.y)*z+H/2,tm=still.matches?0:now;
-cx.fillStyle='#042221';cx.fillRect(0,0,W,H);
-const X=sx(0),Y=sy(0),R=70*z;if(X>-3*R&&X<W+3*R&&Y>-3*R&&Y<H+3*R){const ring=(f,t)=>{cx.strokeStyle='#ff9a7c';cx.lineWidth=9*z;cx.beginPath();cx.ellipse(X,Y,R*1.55,R*.28,-.16,f,t);cx.stroke()};ring(Math.PI,2*Math.PI);dot(X,Y,R*1.06,'#ffdccf',1);dot(X,Y,R,'#000',1);ring(0,Math.PI)}
-cx.textAlign='center';cx.lineJoin='round';const list=all(),names=z>.8||list.length<40;
-for(const r of list){const p=pos(r.n),x=sx(p[0]),y=sy(p[1]);if(x<-120||x>W+120||y<-120||y>H+120)continue;
-const s=spec(r.n),own=me&&r.n===me.n,q=Math.max(3.5,s.size*Math.pow(z,.8)),g=.8+.2*Math.sin(tm/900+s.ph);
-dot(x,y,q*1.9*g,s.col,.1);dot(x,y,q*1.35,s.col,.14);
-cx.globalAlpha=.7+.3*g;cx.fillStyle=s.col;cx.beginPath();pts(s,q).forEach((c,i)=>i?cx.lineTo(x+c[0],y+c[1]):cx.moveTo(x+c[0],y+c[1]));cx.fill();cx.globalAlpha=1;
-if(s.moon){const t=tm/2500+s.ph;dot(x+Math.cos(t)*q*1.5,y+Math.sin(t)*q*1.5,Math.max(1,q*.13),s.col,1)}
-if(names||own){cx.font='600 '+Math.min(24,14+z*1.6)+'px Outfit,system-ui,sans-serif';const ty=y+q*1.5+18;cx.strokeStyle='#042221';cx.lineWidth=5;const t=label(r)+(own&&r.name?' (you)':'');cx.strokeText(t,x,ty);cx.fillStyle=own?'#7fd6c2':'#ffdccf';cx.fillText(t,x,ty)}}
-raf=requestAnimationFrame(frame)};
-const open=n=>{if(!map.open){map.showModal();if(uni)uni.mount(map,true)}if(uni){if(n)visit(n);else $('who').textContent='Drag to look around, pinch or scroll to zoom. Tap a star to see its planets.';return}size();const fit=Math.min(W,H)/2/(85*Math.sqrt(total+5)+70);Object.assign(cam,{x:0,y:0,z:clampZ(Math.min(fit,1.2))});trip=null;
-$('who').textContent='Pinch, scroll or use the buttons to zoom. Tap a star to fly there.';if(n)visit(n);cancelAnimationFrame(raf);raf=requestAnimationFrame(frame);cv.focus({preventScroll:true})};
-map.addEventListener('close',()=>{cancelAnimationFrame(raf);if(uni)uni.mount(hero,false)});addEventListener('resize',()=>{if(map.open)size()});
-$('mx').onclick=()=>map.close();$('fly').onclick=$('fly2').onclick=()=>open();
-$('zi').onclick=()=>uni?uni.zoom(.6):go(cam.x,cam.y,clampZ(cam.z*1.8));$('zo').onclick=()=>uni?uni.zoom(1.7):go(cam.x,cam.y,clampZ(cam.z/1.8));$('ms').onclick=()=>me&&visit(me.n);
-for(const id of['sky','near'])$(id).addEventListener('click',e=>{const t=e.target.closest('[data-n]');if(t)open(+t.dataset.n)});
-cv.addEventListener('wheel',e=>{e.preventDefault();zoomAt(e.offsetX,e.offsetY,Math.exp(-e.deltaY*(e.ctrlKey?.01:.0016)))},{passive:false});
-const hero=document.querySelector('.hero');
-hero.addEventListener('wheel',e=>{if(e.ctrlKey){e.preventDefault();open()}},{passive:false});
-hero.addEventListener('touchstart',e=>{if(e.touches.length===2){e.preventDefault();open()}},{passive:false});
-const fingers=new Map();let moved=0;
-cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);if(!fingers.size)moved=0;fingers.set(e.pointerId,[e.offsetX,e.offsetY])});
-cv.addEventListener('pointermove',e=>{const f=fingers.get(e.pointerId);if(!f)return;const p=[e.offsetX,e.offsetY],o=[...fingers].find(q=>q[0]!==e.pointerId);
-moved+=Math.hypot(p[0]-f[0],p[1]-f[1]);if(moved>6)trip=null;
-if(o){const c=o[1],was=Math.hypot(f[0]-c[0],f[1]-c[1]),is=Math.hypot(p[0]-c[0],p[1]-c[1]);if(was>5&&is>5)zoomAt((p[0]+c[0])/2,(p[1]+c[1])/2,is/was);moved+=9}
-const share=o?2:1;if(moved>6){cam.x-=(p[0]-f[0])/cam.z/share;cam.y-=(p[1]-f[1])/cam.z/share}
-fingers.set(e.pointerId,p)});
-const up=e=>{if(!fingers.delete(e.pointerId)||moved>6||e.type!=='pointerup')return;
-let best=null,far=34;for(const r of all()){const p=pos(r.n),d=Math.hypot((p[0]-cam.x)*cam.z+W/2-e.offsetX,(p[1]-cam.y)*cam.z+H/2-e.offsetY)-spec(r.n).size*Math.pow(cam.z,.8);if(d<far){far=d;best=r.n}}if(best)visit(best)};
-cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
-cv.addEventListener('keydown',e=>{const s=80/cam.z,m={ArrowLeft:[-s,0],ArrowRight:[s,0],ArrowUp:[0,-s],ArrowDown:[0,s]}[e.key];
-if(m){e.preventDefault();trip=null;cam.x+=m[0];cam.y+=m[1]}else if(e.key==='+'||e.key==='=')$('zi').click();else if(e.key==='-')$('zo').click()});
-import('/universe.js').then(m=>{uni=m.start({host:hero,spec,label,still:still.matches,pick:n=>open(n),lost:()=>{uni=null;hero.classList.remove('live');map.classList.remove('live');if(map.open)map.close();drawNear()}});
-hero.classList.add('live');map.classList.add('live');uni.set(near,me&&me.n);if(map.open)uni.mount(map,true)}).catch(()=>{uni=null});
-$('sp').onclick=()=>{const s=uni?uni.speed():1;$('sp').textContent=s+'×';$('sp').setAttribute('aria-label','Speed of time, '+s+' times')};
-}
-</script>
+<div id="app"></div>
+<script type="module" src="/app.js"></script>
 </body>
 </html>
