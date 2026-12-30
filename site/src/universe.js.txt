@@ -195,7 +195,7 @@ export function start({ host, spec, label, still, pick, lost }) {
       a.needsUpdate = true;
     });
   };
-  const moveWorlds = focus => {
+  const moveWorlds = (focus, grow) => {
     if (shown !== focus) showSystem(focus);
     if (!dots) return;
     const a = dots.geometry.attributes.position, o = dots.geometry.attributes.o;
@@ -205,10 +205,10 @@ export function start({ host, spec, label, still, pick, lost }) {
       sys.list.forEach((w, j) => {
         around(sys, w.d, w.ph + t.value * w.rate, g3);
         a.setXYZ(i, s.p.x + g3.x, s.p.y + g3.y, s.p.z + g3.z);
-        o.setX(i++, s === focus ? 0 : w.size);
+        o.setX(i++, s === focus ? w.size * (1 - grow) : w.size);
         if (s === focus) {
           const q = slots[j];
-          q.body.position.copy(s.p).add(g3); q.path.position.copy(s.p);
+          q.body.position.copy(s.p).add(g3); q.body.scale.setScalar(w.size * grow + 0.0001); q.path.position.copy(s.p); q.path.material.opacity = 0.2 * grow;
           q.uniforms.L.value.copy(g3).negate().normalize().transformDirection(camera.matrixWorldInverse);
         }
       });
@@ -265,14 +265,25 @@ export function start({ host, spec, label, still, pick, lost }) {
   };
   const mount = (parent, isMap) => {
     parent.prepend(el);
-    inMap = isMap; focus = null; el.tabIndex = isMap ? 0 : -1;
+    inMap = isMap; focus = vis = flight = null; grow = 0; el.tabIndex = isMap ? 0 : -1;
     if (isMap) { goal.sx = goal.sy = 0; goal.dist = h > w ? 17 : 13; goal.pitch = 0.2; }
     resize();
     if (isMap) el.focus({ preventScroll: true });
   };
   const limit = d => Math.min(45, Math.max(focus ? 0.42 : 1.7, d));
-  const zoom = f => { if (focus && goal.dist * f > 7) { focus = null; goal.dist = Math.max(goal.dist * f, 9); } else goal.dist = limit(goal.dist * f); if (f > 1 && goal.dist > 40) goal.pitch += (1.15 - goal.pitch) * 0.4; };
-  const fly = n => { const s = stars.find(s => s.n === n); if (!s) return; focus = s; prev.copy(locate(s, t.value)); goal.dist = h > w ? 4.6 : 2.6; goal.pitch = 0.42; };
+  // a flight eases out of one view and into the next: pull back, curve around the black hole, settle in
+  let flight = null, vis = null, grow = 0; // vis is the star shown up close, grow is how far it has opened up
+  const from = new THREE.Vector3(), end = new THREE.Vector3();
+  const smooth = x => { const c = Math.min(1, Math.max(0, x)); return c * c * c * (c * (c * 6 - 15) + 10); };
+  const launch = () => {
+    if (still) { vis = focus; grow = focus ? 1 : 0; return; }
+    from.copy(target); end.copy(focus ? focus.p : zero);
+    const far = from.distanceTo(end), line = end.clone().sub(from), near = far ? from.clone().addScaledVector(line, Math.min(1, Math.max(0, -from.dot(line) / (far * far)))).length() : 9;
+    const peak = Math.max(0, Math.log(far * 0.75 / Math.sqrt(now.dist * goal.dist)));
+    flight = { at: 0, time: Math.min(3.4, 1.5 + far * 0.09 + peak * 0.35), dist: now.dist, pitch: now.pitch, sx: now.sx, sy: now.sy, peak, lift: focus && vis ? Math.max(0, 3.4 - near) : 0, grow, old: vis };
+  };
+  const zoom = f => { if (focus && goal.dist * f > 7) { focus = null; goal.dist = Math.max(goal.dist * f, 9); launch(); } else goal.dist = limit(goal.dist * f); if (f > 1 && goal.dist > 40) goal.pitch += (1.15 - goal.pitch) * 0.4; };
+  const fly = n => { const s = stars.find(s => s.n === n); if (!s || (s === focus && !flight)) return; focus = s; prev.copy(locate(s, t.value)); goal.dist = h > w ? 4.6 : 2.6; goal.pitch = 0.42; launch(); };
 
   const v = new THREE.Vector3(), ray = new THREE.Vector3();
   const hi = host.querySelector('.hi');
@@ -296,9 +307,9 @@ export function start({ host, spec, label, still, pick, lost }) {
       if (x < -20 || x > w + 20 || y < -20 || y > h + 20) continue;
       s.at = [x, y];
       if (left <= 0 || depth > 70 || !s.name) continue;
-      const own = s.n === mine, text = s.name + (own && inMap && s.name !== 'Your star' ? ' (you)' : ''), px = s === focus ? 22 : 15;
+      const own = s.n === mine, text = s.name + (own && inMap && s.name !== 'Your star' ? ' (you)' : ''), open = s === vis ? grow : 0, px = 15 + 7 * open;
       pen.font = '600 ' + px + 'px Outfit,system-ui,sans-serif';
-      const tw = pen.measureText(text).width, ty = y + (s === focus ? Math.min(h * 0.24, 0.2 * h / (2 * Math.tan(Math.PI / 8) * depth) + 34) : 26);
+      const tw = pen.measureText(text).width, ty = y + 26 + open * (Math.min(h * 0.24, 0.2 * h / (2 * Math.tan(Math.PI / 8) * depth) + 34) - 26);
       const box = [x - tw / 2 - 4, ty - px, tw + 8, px + 6];
       if (box[0] < 2 || box[0] + box[2] > w - 2 || used.some(u => box[0] < u[0] + u[2] && box[0] + box[2] > u[0] && box[1] < u[1] + u[3] && box[1] + box[3] > u[1])) continue;
       used.push(box); left--;
@@ -323,21 +334,32 @@ export function start({ host, spec, label, still, pick, lost }) {
     }
     const k = still ? 1 : 1 - Math.exp(-dt * 2.6);
     if (!drag.size && !still) goal.yaw += dt * (focus ? 0.05 : 0.025);
-    if (focus) { target.add(v.copy(focus.p).sub(prev)); prev.copy(focus.p); }
-    target.lerp(focus ? focus.p : zero, k);
     now.yaw += (goal.yaw - now.yaw) * Math.min(1, k * 3);
-    now.pitch += (goal.pitch - now.pitch) * Math.min(1, k * 3);
-    now.dist *= Math.pow(goal.dist / now.dist, k);
-    now.sx += (goal.sx - now.sx) * k; now.sy += (goal.sy - now.sy) * k;
+    if (flight) {
+      const f = flight, x = Math.min(1, (f.at += dt) / f.time), e = smooth(x), hump = Math.sin(Math.PI * e), mix = (p, q) => p + (q - p) * e;
+      target.lerpVectors(from, focus ? focus.p : zero, e); target.y += hump * f.lift;
+      now.dist = Math.exp(mix(Math.log(f.dist), Math.log(goal.dist)) + hump * f.peak);
+      now.pitch = mix(f.pitch, goal.pitch); now.sx = mix(f.sx, goal.sx); now.sy = mix(f.sy, goal.sy);
+      if (e < 0.5 && f.old !== focus) { vis = f.old; grow = f.grow * (1 - smooth(e * 2.4)); } else { vis = focus; grow = focus ? Math.max(f.old === focus ? f.grow : 0, smooth((e - 0.5) * 2)) : 0; }
+      if (x === 1) { flight = null; vis = focus; grow = focus ? 1 : 0; }
+    } else {
+      if (focus) target.add(v.copy(focus.p).sub(prev));
+      target.lerp(focus ? focus.p : zero, k);
+      now.pitch += (goal.pitch - now.pitch) * Math.min(1, k * 3);
+      now.dist *= Math.pow(goal.dist / now.dist, k);
+      now.sx += (goal.sx - now.sx) * k; now.sy += (goal.sy - now.sy) * k;
+    }
+    if (focus) prev.copy(focus.p);
     camera.position.set(Math.sin(now.yaw) * Math.cos(now.pitch), Math.sin(now.pitch), Math.cos(now.yaw) * Math.cos(now.pitch)).multiplyScalar(now.dist).add(target);
-    if (camera.position.length() < 1.35) camera.position.setLength(1.35);
+    const near = camera.position.length(); // never dip into the black hole, and slide around it instead of stopping dead
+    if (near < 3) camera.position.setLength(1.7 + 1.3 * Math.pow(near / 3, 2.3));
     camera.lookAt(target);
     camera.setViewOffset(w, h, now.sx * w, now.sy * h, w, h);
     camera.updateMatrixWorld();
-    sun.visible = halo.visible = !!focus;
-    moveWorlds(focus);
-    if (focus) { halo.position.copy(focus.p); halo.scale.setScalar(7 * (0.1 + focus.s.size * 0.006)); halo.quaternion.copy(camera.quaternion); }
-    if (focus) { sun.position.copy(focus.p); sun.scale.setScalar(0.1 + focus.s.size * 0.006); sun.rotation.y = t.value * 0.1; col.value.copy(colour(focus.s)); }
+    sun.visible = halo.visible = !!vis && grow > 0.01;
+    moveWorlds(vis, grow);
+    if (vis) { halo.position.copy(vis.p); halo.scale.setScalar(7 * grow * (0.1 + vis.s.size * 0.006) + 0.001); halo.quaternion.copy(camera.quaternion); }
+    if (vis) { sun.position.copy(vis.p); sun.scale.setScalar(grow * (0.1 + vis.s.size * 0.006) + 0.001); sun.rotation.y = t.value * 0.1; col.value.copy(colour(vis.s)); }
     renderer.render(scene, camera);
     drawTags();
   };
