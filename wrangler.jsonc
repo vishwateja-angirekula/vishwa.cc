@@ -4,6 +4,7 @@
   "compatibility_date": "2026-12-01",
   "workers_dev": false,
   "routes": [{ "pattern": "vishwa.cc", "custom_domain": true }],
+  "services": [{ "binding": "PLAY", "service": "vishwa-play" }],
   "d1_databases": [
     { "binding": "DB", "database_name": "vishwa-bio-visits", "database_id": "dfe32beb-4ef2-4be2-a09c-c6c2b1677ca7" }
   ]

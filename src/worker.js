@@ -6,6 +6,7 @@ export default { async fetch(request, env) {
   const url = new URL(request.url), path = url.pathname, post = request.method === 'POST';
   const json = (d, status = 200, headers = {}) => Response.json(d, { status, headers: { 'cache-control': 'no-store', ...headers } });
   const counts = async () => Object.fromEntries((await env.DB.prepare("SELECT planet, n FROM visits WHERE planet IN ('building','learning','exploring')").all()).results.map(r => [r.planet, r.n]));
+  if (path === '/play' || path.startsWith('/play/')) return env.PLAY.fetch(request);
   if (path.startsWith('/api/')) {
     if (path === '/api/planets' && request.method === 'GET') {
       const [list, max, c] = await Promise.all([
