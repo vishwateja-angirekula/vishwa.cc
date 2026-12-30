@@ -336,9 +336,75 @@ const backgammon = s => {
   return api;
 };
 
+// ---------- shogi. Files a to i, ranks 1 to 9; 'w' moves first and up the board. Moves look like a3a4, h2h8+ (promote) or P*e5 (drop).
+const shogi = s => {
+  const at = (f, r) => f >= 0 && f < 9 && r >= 0 && r < 9 ? r * 9 + f : -1, sq9 = i => 'abcdefghi'[i % 9] + (Math.floor(i / 9) + 1), spot = u => at(u.charCodeAt(0) - 97, u[1] - 1);
+  const DIAG = [[1, 1], [-1, 1], [1, -1], [-1, -1]], ORTH = [[0, 1], [0, -1], [1, 0], [-1, 0]], GOLD = [[0, 1], [1, 1], [-1, 1], [1, 0], [-1, 0], [0, -1]];
+  const STEP = { P: [[0, 1]], N: [[1, 2], [-1, 2]], S: [[0, 1], ...DIAG], G: GOLD, K: [...DIAG, ...ORTH] }, SLIDE = { L: [[0, 1]], B: DIAG, R: ORTH };
+  const foe = c => c === 'w' ? 'b' : 'w', HELD = 'RBGSNLP';
+  if (!s) {
+    s = { t: 'w', b: Array(81).fill(null), hand: { w: {}, b: {} }, log: [] };
+    [...'LNSGKGSNL'].forEach((t, i) => { s.b[i] = { t, c: 'w' }; }); s.b[10] = { t: 'B', c: 'w' }; s.b[16] = { t: 'R', c: 'w' };
+    for (let i = 18; i < 27; i++) s.b[i] = { t: 'P', c: 'w' };
+    for (let i = 0; i < 27; i++) if (s.b[i]) s.b[80 - i] = { t: s.b[i].t, c: 'b' };
+  }
+  const reach = (b, i) => { // squares a piece attacks or can step to
+    const x = b[i], up = x.c === 'w' ? 1 : -1, f = i % 9, r = Math.floor(i / 9), out = [], big = x.t === 'B' || x.t === 'R';
+    const steps = x.p ? (big ? STEP.K : GOLD) : STEP[x.t] || [], slides = x.p && !big ? [] : SLIDE[x.t] || [];
+    for (const [a, d] of steps) { const j = at(f + a, r + d * up); if (j >= 0 && !(b[j] && b[j].c === x.c)) out.push(j); }
+    for (const [a, d] of slides) for (let k = 1, j; (j = at(f + a * k, r + d * up * k)) >= 0; k++) { if (!(b[j] && b[j].c === x.c) && !out.includes(j)) out.push(j); if (b[j]) break; }
+    return out;
+  };
+  const checked = (b, c) => { const k = b.findIndex(x => x && x.t === 'K' && x.c === c); return k >= 0 && b.some((x, i) => x && x.c !== c && reach(b, i).includes(k)); };
+  const deep = (c, i) => { const r = Math.floor(i / 9); return c === 'w' ? 8 - r : r; }; // ranks left in front
+  const after = (b, i, j, x) => { const n = [...b]; if (i >= 0) n[i] = null; n[j] = x; return n; };
+  const fromSquare = (b, i, c) => reach(b, i).filter(j => !checked(after(b, i, j, b[i]), c)).map(j => { const x = b[i], can = !x.p && !'GK'.includes(x.t) && (deep(c, i) < 3 || deep(c, j) < 3); return { from: sq9(i), to: sq9(j), can, must: can && ('PL'.includes(x.t) && deep(c, j) < 1 || x.t === 'N' && deep(c, j) < 2) }; });
+  const fromHand = (b, hand, t, c, inside) => {
+    if (!hand[c][t]) return [];
+    const out = [], hurt = checked(b, c), king = t === 'P' ? b.findIndex(x => x && x.t === 'K' && x.c !== c) : -1;
+    for (let j = 0; j < 81; j++) {
+      if (b[j] || deep(c, j) < ('PL'.includes(t) ? 1 : t === 'N' ? 2 : 0)) continue;
+      if (t === 'P' && b.some((x, i) => x && x.t === 'P' && !x.p && x.c === c && i % 9 === j % 9)) continue; // one plain pawn per file
+      const n = after(b, -1, j, { t, c });
+      if (hurt && checked(n, c)) continue;
+      if (!inside && king >= 0 && j === king + (c === 'w' ? -9 : 9) && !any(n, hand, foe(c), true)) continue; // a dropped pawn can't give checkmate
+      out.push({ from: t + '*', to: sq9(j), can: false, must: false });
+    }
+    return out;
+  };
+  const any = (b, hand, c, inside) => b.some((x, i) => x && x.c === c && fromSquare(b, i, c).length) || [...HELD].some(t => fromHand(b, hand, t, c, inside).length);
+  const from = u => { if (u[1] === '*') return fromHand(s.b, s.hand, u[0], s.t); const x = s.b[spot(u)]; return x && x.c === s.t ? fromSquare(s.b, spot(u), s.t) : []; };
+  const keyNow = () => s.t + s.b.map(x => x ? (x.p ? '+' : '') + (x.c === 'w' ? x.t : x.t.toLowerCase()) : '.').join('') + [...HELD].map(t => (s.hand.w[t] || 0) + '.' + (s.hand.b[t] || 0)).join();
+  let end = null;
+  const judge = () => { // '' while playing; no moves loses; the same position four times is a draw, unless one side kept checking
+    if (!any(s.b, s.hand, s.t)) return { w: foe(s.t), why: checked(s.b, s.t) ? 'mate' : 'stuck' };
+    const same = s.log.map((x, i) => x.k === s.log.at(-1).k ? i : -1).filter(i => i >= 0);
+    if (same.length < 4) return { w: '', why: '' };
+    const run = s.log.slice(same[0] + 1), all = c => run.filter(x => x.by === c).every(x => x.chk);
+    return all(foe(s.t)) ? { w: s.t, why: 'chase' } : all(s.t) ? { w: foe(s.t), why: 'chase' } : { w: 'D', why: 'same' };
+  };
+  const note = by => { s.log.push({ k: keyNow(), by, chk: checked(s.b, s.t) }); end = null; };
+  if (!s.log.length) note('');
+  const verdict = () => end || (end = judge());
+  return {
+    turn: () => s.t, get: u => s.b[spot(u)] || undefined, hand: c => s.hand[c], from, inCheck: () => s.log.at(-1).chk, winner: () => verdict().w, why: () => verdict().why,
+    moves: () => [...s.b.flatMap((x, i) => x && x.c === s.t ? fromSquare(s.b, i, s.t) : []), ...[...HELD].flatMap(t => fromHand(s.b, s.hand, t, s.t))],
+    move(u) {
+      const m = verdict().w ? null : from(u.slice(0, 2)).find(x => x.to === u.slice(2, 4)), up = u[4] === '+';
+      if (!m || (up && !m.can) || (!up && m.must)) throw Error('illegal');
+      const c = s.t, j = spot(m.to), i = m.from[1] === '*' ? -1 : spot(m.from), hit = s.b[j];
+      if (i < 0) s.hand[c] = { ...s.hand[c], [u[0]]: s.hand[c][u[0]] - 1 };
+      if (hit) s.hand[c] = { ...s.hand[c], [hit.t]: (s.hand[c][hit.t] || 0) + 1 };
+      s.b = after(s.b, i, j, i < 0 ? { t: u[0], c } : up ? { ...s.b[i], p: true } : s.b[i]);
+      s.t = foe(c);
+      note(c);
+    }
+  };
+};
+
 // ---------- the board games (chess rules come from chess.js; X and O are the two players, w says who moves first)
-const BOARDS = ['chess', 'checkers', 'reversi', 'go', 'backgammon'], boardy = g => !!g && BOARDS.includes(g.g);
-const UNITS = { go: '[a-s]{2}|--', backgammon: 'R[1-6]{2}|[a-y][1-6]' }; // how one move is written; the rest are squares, like e2e4
+const BOARDS = ['chess', 'checkers', 'reversi', 'go', 'backgammon', 'shogi'], boardy = g => !!g && BOARDS.includes(g.g);
+const UNITS = { go: '[a-s]{2}|--', backgammon: 'R[1-6]{2}|[a-y][1-6]', shogi: '([a-i][1-9]){2}\\+?|[RBGSNLP]\\*[a-i][1-9]' }; // how one move is written; the rest are squares, like e2e4
 const unit = g => UNITS[g] || '([a-h][1-8]){2}[qrbn]?', isMove = (g, u) => typeof u === 'string' && new RegExp('^(' + unit(g) + ')$').test(u), isMoves = (g, m) => typeof m === 'string' && m.length < 6000 && new RegExp('^((' + unit(g) + ')( (?=.)|$))*$').test(m);
 let Chess = null, seen = '~', brd = null, was = '', offer = '', asked = 0, inbox = Promise.resolve();
 const rules = import('https://cdn.jsdelivr.net/npm/chess.js@1.4.0/dist/esm/chess.js').then(m => !!(Chess = m.Chess), () => false);
@@ -346,7 +412,7 @@ const NOCHESS = 'Chess couldn’t load. Check your connection and refresh.';
 const replay = (m, kind = kindOf(game)) => { // the position after these moves, or null if one is illegal
   if (m === seen && kind === was) return brd;
   const more = kind === was && seen !== '~' && m.startsWith(seen), from = more ? seen.length : 0;
-  if (!more) { brd = kind === 'checkers' ? checkers() : kind === 'reversi' ? reversi() : kind.startsWith('go') ? goBoard(+kind.slice(2)) : kind === 'backgammon' ? backgammon() : new Chess(); was = kind; }
+  if (!more) { brd = kind === 'checkers' ? checkers() : kind === 'reversi' ? reversi() : kind.startsWith('go') ? goBoard(+kind.slice(2)) : kind === 'backgammon' ? backgammon() : kind === 'shogi' ? shogi() : new Chess(); was = kind; }
   try { for (const u of m.slice(from).split(' ')) if (u) brd.move(kind.startsWith('go') || UNITS[kind] ? u : { from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }); } catch { seen = '~'; return null; }
   seen = m;
   return brd;
@@ -682,6 +748,7 @@ const Home = () => {
       h(Tabs.Panel, { value: 'reversi', className: 'panel' }, h('p', null, 'Trap your friend’s discs between yours to flip them. Most discs at the end wins.'), h(Button, { className: 'btn', onClick: () => host(newBoard('reversi')) }, 'Play with a friend')),
       h(Tabs.Panel, { value: 'go', className: 'panel' }, h('p', null, 'Surround empty space and capture stones with no room left. Most area wins, and white gets 6.5 extra for going second.'), h(Level, { value: gn, onChange: setGn, items: GOSIZE, label: 'Board size' }), h(Button, { className: 'btn', onClick: () => host(newGo(gn)) }, 'Play with a friend')),
       h(Tabs.Panel, { value: 'backgammon', className: 'panel' }, h('p', null, 'Race all 15 checkers home and off the board. Land on a lone checker to send it back to the start.'), h(Button, { className: 'btn', onClick: () => host(newBoard('backgammon')) }, 'Play with a friend')),
+      h(Tabs.Panel, { value: 'shogi', className: 'panel' }, h('p', null, 'Japanese chess. Pieces you capture join your side, and you can drop them back on the board.'), h(Button, { className: 'btn', onClick: () => host(newBoard('shogi')) }, 'Play with a friend')),
       h(Tabs.Panel, { value: 'ludo', className: 'panel' }, h('p', null, 'For 2 to 10 players. The board grows an arm for each person, and computer players can fill in.'), h(Button, { className: 'btn', onClick: () => host(newLudo(myName() || 'Player 1')) }, 'Open a room')),
       h(Tabs.Panel, { value: 'sudoku', className: 'panel' }, h('p', null, 'You both get the same puzzle. First to finish wins. Or solve one on your own.'),
         h(Level, { value: lv, onChange: setLv }),
@@ -762,10 +829,13 @@ const Disc = ({ kind, t, c }) => h('svg', { viewBox: '0 0 40 40', className: 'di
 const Man = x => h(x.kind === 'chess' ? Piece : Disc, x);
 const called = (kind, x) => kind === 'chess' ? (x.color === 'w' ? 'white ' : 'black ') + NAMES[x.type] : kind === 'checkers' ? (x.color === 'w' ? 'red ' : 'white ') + (x.type === 'k' ? 'king' : 'piece') : (x.color === 'w' ? 'dark' : 'light') + ' disc';
 const Tally = ({ c, kind, col, name }) => h('div', { className: 'taken tally' }, h(Disc, { kind, t: 'm', c: col }), c.tally(col), h('small', null, name));
-const GAMES = [['ttt', 'Tic-tac-toe', () => h(Mark, { s: 'X' })], ['chess', 'Chess', () => h(Piece, { t: 'n', c: 'w' })], ['checkers', 'Checkers', () => h(Disc, { kind: 'checkers', t: 'k', c: 'w' })], ['reversi', 'Reversi', () => h('svg', { viewBox: '0 0 40 40', 'aria-hidden': true }, h('circle', { cx: 15, cy: 16, r: 12, fill: '#fff4ec' }), h('circle', { cx: 25, cy: 25, r: 12, fill: '#0a1f1f', stroke: '#ffdccf', strokeWidth: 1.5 }))], ['go', 'Go', () => h('svg', { viewBox: '0 0 40 40', 'aria-hidden': true }, h('rect', { x: 3, y: 3, width: 34, height: 34, rx: 6, fill: '#e9b978' }), h('path', { d: 'M12 3v34M28 3v34M3 12h34M3 28h34', stroke: '#6b431c', strokeWidth: 1.6 }), h('circle', { cx: 12, cy: 12, r: 7.500, fill: '#0a1f1f' }), h('circle', { cx: 28, cy: 28, r: 7.500, fill: '#fff' }), h('circle', { cx: 28, cy: 12, r: 7.500, fill: '#0a1f1f' }))], ['backgammon', 'Backgammon', () => h('svg', { viewBox: '0 0 40 40', 'aria-hidden': true }, h('rect', { x: 3, y: 3, width: 34, height: 34, rx: 6, fill: '#1b6b64' }), h('path', { d: 'M5 3h10l-5 20zM25 3h10l-5 20z', fill: '#ffdc9a' }), h('path', { d: 'M15 37h10l-5-20z', fill: '#7fd6c2' }), h('circle', { cx: 10, cy: 31, r: 5.5, fill: '#ff6f52' }), h('circle', { cx: 30, cy: 31, r: 5.5, fill: '#fff4ec' }))], ['ludo', 'Ludo', () => h(Die, { v: 5 })], ['sudoku', 'Sudoku', () => h('svg', { viewBox: '0 0 40 40', 'aria-hidden': true }, h('path', { d: 'M5 5h30v30H5zM15 5v30M25 5v30M5 15h30M5 25h30', fill: 'none', stroke: '#7fd6c2', strokeWidth: 2.2 }), h('path', { d: 'M16 16h8v8h-8z', fill: '#ff6f52' }))]];
+const GAMES = [['ttt', 'Tic-tac-toe', () => h(Mark, { s: 'X' })], ['chess', 'Chess', () => h(Piece, { t: 'n', c: 'w' })], ['checkers', 'Checkers', () => h(Disc, { kind: 'checkers', t: 'k', c: 'w' })], ['reversi', 'Reversi', () => h('svg', { viewBox: '0 0 40 40', 'aria-hidden': true }, h('circle', { cx: 15, cy: 16, r: 12, fill: '#fff4ec' }), h('circle', { cx: 25, cy: 25, r: 12, fill: '#0a1f1f', stroke: '#ffdccf', strokeWidth: 1.5 }))], ['go', 'Go', () => h('svg', { viewBox: '0 0 40 40', 'aria-hidden': true }, h('rect', { x: 3, y: 3, width: 34, height: 34, rx: 6, fill: '#e9b978' }), h('path', { d: 'M12 3v34M28 3v34M3 12h34M3 28h34', stroke: '#6b431c', strokeWidth: 1.6 }), h('circle', { cx: 12, cy: 12, r: 7.500, fill: '#0a1f1f' }), h('circle', { cx: 28, cy: 28, r: 7.500, fill: '#fff' }), h('circle', { cx: 28, cy: 12, r: 7.500, fill: '#0a1f1f' }))], ['backgammon', 'Backgammon', () => h('svg', { viewBox: '0 0 40 40', 'aria-hidden': true }, h('rect', { x: 3, y: 3, width: 34, height: 34, rx: 6, fill: '#1b6b64' }), h('path', { d: 'M5 3h10l-5 20zM25 3h10l-5 20z', fill: '#ffdc9a' }), h('path', { d: 'M15 37h10l-5-20z', fill: '#7fd6c2' }), h('circle', { cx: 10, cy: 31, r: 5.5, fill: '#ff6f52' }), h('circle', { cx: 30, cy: 31, r: 5.5, fill: '#fff4ec' }))], ['shogi', 'Shogi', () => h(Koma, { t: 'K', c: 'w', kanji: true })], ['ludo', 'Ludo', () => h(Die, { v: 5 })], ['sudoku', 'Sudoku', () => h('svg', { viewBox: '0 0 40 40', 'aria-hidden': true }, h('path', { d: 'M5 5h30v30H5zM15 5v30M25 5v30M5 15h30M5 25h30', fill: 'none', stroke: '#7fd6c2', strokeWidth: 2.2 }), h('path', { d: 'M16 16h8v8h-8z', fill: '#ff6f52' }))]];
 const Taken = ({ c, col }) => { const left = { p: 8, n: 2, b: 2, r: 2, q: 1 }; c.board().flat().forEach(x => { if (x && x.color === col && x.type !== 'k') left[x.type]--; }); return h('div', { className: 'taken' }, ['q', 'r', 'b', 'n', 'p'].flatMap(t => Array.from({ length: Math.max(0, left[t]) }, (_, i) => h(Piece, { key: t + i, t, c: col })))); };
 const Resign = ({ up }) => h(AlertDialog.Root, null, h(AlertDialog.Trigger, { className: 'btn alt', disabled: !up }, 'Resign'), h(AlertDialog.Portal, null, h(AlertDialog.Backdrop, { className: 'back' }), h(AlertDialog.Popup, { className: 'dlg' }, h(AlertDialog.Title, null, 'Resign this game?'), h(AlertDialog.Description, null, 'Your friend gets the win.'),
             h('div', { className: 'tools two' }, h(AlertDialog.Close, { className: 'btn alt' }, 'Keep playing'), h(AlertDialog.Close, { className: 'btn', onClick: () => { tell('resign'); finish('r' + side); } }, 'Resign')))));
+const Truce = ({ up }) => offer && offer !== side ? h('div', { className: 'tools two' }, h('p', null, 'Your friend offers a draw'), h(Button, { className: 'btn', onClick: () => { tell('agree'); finish('draw'); } }, 'Accept'), h(Button, { className: 'btn alt', onClick: () => { tell('decline'); offer = ''; paint(); } }, 'Decline'))
+      : h('div', { className: 'tools two' }, h(Button, { className: 'btn alt', disabled: !up || offer === side, focusableWhenDisabled: true, onClick: () => { offer = side; asked = game.round; tell('offer'); paint(); } }, offer === side ? 'Draw offered' : 'Offer draw'),
+        h(Resign, { up }));
 const quit = w => side === 'W' ? who(other(w)) + ' resigned. ' + wins(w) : w === side ? they(other(side)) + ' resigned. You win!' : 'You resigned';
 const ChessGame = () => {
   const [at, setAt] = React.useState(''), [spot, setSpot] = React.useState(''), [promo, setPromo] = React.useState(''), grid = React.useRef(null);
@@ -792,9 +862,7 @@ const ChessGame = () => {
     kind === 'chess' ? h(Taken, { c, col: foe }) : h(Tally, { c, kind, col: me, name: who(me === 'w' ? game.w : other(game.w)) }),
     ui.help && h('p', { className: 'small' }, ui.help),
     side === 'W' ? null : w ? up && h(Button, { className: 'btn', onClick: () => { rematch(); send({ t: 'again', round: game.round }); } }, 'Play again')
-      : offer && offer !== side ? h('div', { className: 'tools two' }, h('p', null, 'Your friend offers a draw'), h(Button, { className: 'btn', onClick: () => { tell('agree'); finish('draw'); } }, 'Accept'), h(Button, { className: 'btn alt', onClick: () => { tell('decline'); offer = ''; paint(); } }, 'Decline'))
-      : h('div', { className: 'tools two' }, h(Button, { className: 'btn alt', disabled: !up || offer === side, focusableWhenDisabled: true, onClick: () => { offer = side; asked = game.round; tell('offer'); paint(); } }, offer === side ? 'Draw offered' : 'Offer draw'),
-        h(Resign, { up })),
+      : h(Truce, { up }),
     h(Dialog.Root, { open: !!promo && my, onOpenChange: o => { if (!o) setPromo(''); } }, h(Dialog.Portal, null, h(Dialog.Backdrop, { className: 'back' }), h(Dialog.Popup, { className: 'dlg' }, h(Dialog.Title, null, 'Promote your pawn'), h('div', { className: 'promo' }, ['q', 'r', 'b', 'n'].map(t => h(Button, { key: t, className: 'csq dk', 'aria-label': NAMES[t], onClick: () => go(promo + t) }, h(Piece, { t, c: me }))))))));
 };
 const SudokuShow = () => { // the audience sees the puzzle and the race, never anyone's answers
@@ -871,6 +939,47 @@ const BackGame = () => {
     ui.help && h('p', { className: 'small' }, ui.help),
     side === 'W' ? null : w ? up && h(Button, { className: 'btn', onClick: () => { rematch(); send({ t: 'again', round: game.round }); } }, 'Play again')
       : h(Resign, { up }));
+};
+// [name, promoted name, how it moves, how it moves once promoted, Japanese, Japanese promoted]
+const KOMA = {
+  K: ['King', '', 'one step any way', '', '玉', ''], R: ['Rook', 'Dragon', 'any distance in straight lines', 'like a rook, or one step diagonally', '飛', '龍'], B: ['Bishop', 'Horse', 'any distance diagonally', 'like a bishop, or one step straight', '角', '馬'],
+  G: ['Gold', '', 'one step any way except diagonally back', '', '金', ''], S: ['Silver', 'Promoted silver', 'one step forward or diagonally', '', '銀', '全'], N: ['Knight', 'Promoted knight', 'jumps two forward and one to the side', '', '桂', '圭'],
+  L: ['Lance', 'Promoted lance', 'any distance straight forward', '', '香', '杏'], P: ['Pawn', 'Promoted pawn', 'one step forward', '', '歩', 'と']
+};
+const Koma = ({ t, c, p, down, kanji }) => h('svg', { viewBox: '0 0 40 40', className: 'koma ' + c + (p ? ' up' : ''), 'aria-hidden': true }, h('g', { transform: down ? 'rotate(180 20 20)' : undefined }, h('path', { d: 'M20 2l11.500 6L36 38H4L8.500 8z' }), kanji && h('text', { x: 20, y: 31, fontSize: 22 }, KOMA[t][p ? 5 : 4])), !kanji && h('text', { x: 20, y: down ? 27 : 31, fontSize: p ? 19 : 23 }, (p ? '+' : '') + t));
+const ShogiGame = () => {
+  const [at, setAt] = React.useState(''), [spot, setSpot] = React.useState('e3'), [ask, setAsk] = React.useState(''), [kanji, setKanji] = React.useState(!!load('play:kanji')), grid = React.useRef(null);
+  const c = replay(game.m), self = side === 'W' ? game.w : side, rival = other(self), me = game.w === self ? 'w' : 'b', foe = me === 'w' ? 'b' : 'w', w = result(), up = linked(), my = !w && up && side !== 'W' && turnOf() === side, check = !w && c.inCheck();
+  const files = [...(me === 'w' ? 'abcdefghi' : 'ihgfedcba')], squares = [...(me === 'w' ? '987654321' : '123456789')].flatMap(n => files.map(f => f + n));
+  const to = new Map(my && at ? c.from(at).map(v => [v.to, v]) : []), past = game.m.split(' ').at(-1), piece = at && (at[1] === '*' ? { t: at[0] } : c.get(at));
+  const go = u => { const n = game.m.length; if (live() && step(u, side)) tell('mv', { u, n }); setAt(''); setAsk(''); };
+  const tap = u => { setSpot(u); const v = to.get(u); if (v) { if (v.can && !v.must) setAsk(at + u); else go(at + u + (v.must ? '+' : '')); return; } const x = c.get(u); setAt(my && x && x.c === me && u !== at ? u : ''); };
+  const keys = e => {
+    const i = squares.indexOf(spot), d = { ArrowLeft: i % 9 ? -1 : 0, ArrowRight: i % 9 < 8 ? 1 : 0, ArrowUp: i > 8 ? -9 : 0, ArrowDown: i < 72 ? 9 : 0 }[e.key];
+    if (e.key === 'Escape') setAt(''); else if (d !== undefined) { e.preventDefault(); setSpot(squares[i + d]); grid.current.children[i + d].focus(); }
+  };
+  const title1 = x => KOMA[x.t][x.p ? 1 : 0], ways = x => KOMA[x.t][x.p ? 3 : 2] || 'moves like a gold: ' + KOMA.G[2], end = w && !game.end ? c.why() : '';
+  const why = game.end === 'draw' ? (side === 'W' ? 'They agreed a draw' : 'You agreed a draw') : game.end ? quit(w) : !w ? '' : end === 'same' ? 'Draw. Same position four times' : (end === 'mate' ? 'Checkmate. ' : end === 'chase' ? 'Checking forever isn’t allowed. ' : 'No moves left. ') + wins(w);
+  const Player = s => h('div', { className: !w && turnOf() === s ? 'on' : '' }, h(Pal, { s }, h(Koma, { t: 'K', c: game.w === s ? 'w' : 'b', kanji })), h('span', null, h('small', null, who(s)), h('b', null, game[s] + (w === s ? 1 : 0))));
+  const hand = col => h('div', { className: 'hand', role: 'group', 'aria-label': (col === me ? 'Your' : 'Their') + ' captured pieces' }, [...'RBGSNLP'].map(t => {
+    const n = c.hand(col)[t] || 0, mine1 = col === me && my;
+    return n ? h(Button, { key: t, className: 'held' + (mine1 && at === t + '*' ? ' pick' : ''), disabled: !mine1, 'aria-label': n + ' ' + KOMA[t][0] + (mine1 ? ', tap to drop one' : ''), onClick: () => setAt(at === t + '*' ? '' : t + '*') }, h(Koma, { t, c: col, down: col === foe, kanji }), n > 1 && h('b', null, n)) : null;
+  }), !Object.values(c.hand(col)).some(Boolean) && h('small', null, col === me ? 'Pieces you capture wait here' : 'Nothing captured yet'));
+  const draws = game.D + (w === 'D' ? 1 : 0), asking = ask && c.get(ask.slice(0, 2));
+  return h('section', { className: 'chess' }, h('div', { className: 'score' }, Player('X'), h('small', null, draws ? draws + (draws === 1 ? ' draw' : ' draws') : 'vs'), Player('O')),
+    h('p', { id: 'say', 'aria-live': 'polite' }, ui.fault || why || (!up ? waiting() : (check ? 'Check! ' : '') + turns(turnOf()))),
+    hand(foe),
+    h('div', { id: 'shogi', ref: grid, role: 'group', 'aria-label': 'Shogi board', onKeyDown: keys }, squares.map((u, i) => {
+      const x = c.get(u), hit = to.has(u), cls = ['sgq', i % 9 % 3 === 2 && i % 9 < 8 ? 'r3' : '', Math.floor(i / 9) % 3 === 2 && i < 72 ? 'b3' : '', u === at ? 'pick' : past.slice(2, 4) === u || past.slice(0, 2) === u ? 'past' : '', check && x && x.t === 'K' && x.c === c.turn() ? 'chk' : '', hit ? (x ? 'take' : 'dot') : ''].filter(Boolean).join(' ');
+      return h(Button, { key: u, className: cls, 'data-sq': u, tabIndex: u === spot ? 0 : -1, 'aria-label': u + ', ' + (x ? (x.c === me ? 'your ' : 'their ') + title1(x) : 'empty') + (hit ? ', can move here' : ''), 'aria-pressed': u === at, onClick: () => tap(u) }, x && h(Koma, { t: x.t, p: x.p, c: x.c, down: x.c === foe, kanji }));
+    })),
+    hand(me),
+    h('p', { className: 'small tip' }, piece ? title1(piece) + (at[1] === '*' ? ': drop it on any marked square' : ': ' + ways(piece)) : 'Pieces can promote in the last three rows.'),
+    ui.help && h('p', { className: 'small' }, ui.help),
+    side !== 'W' && (w ? up && h(Button, { className: 'btn', onClick: () => { rematch(); send({ t: 'again', round: game.round }); } }, 'Play again') : h(Truce, { up })),
+    h(Toggle, { className: 'btn alt', pressed: kanji, onPressedChange: v => { setKanji(v); save('play:kanji', v ? 1 : 0); } }, 'Japanese pieces'),
+    h(Dialog.Root, { open: !!asking && my, onOpenChange: o => { if (!o) setAsk(''); } }, h(Dialog.Portal, null, h(Dialog.Backdrop, { className: 'back' }), h(Dialog.Popup, { className: 'dlg' }, asking && h(React.Fragment, null, h(Dialog.Title, null, 'Promote your ' + title1(asking).toLowerCase() + '?'), h(Dialog.Description, null, 'It would then move ' + ways({ ...asking, p: true }).replace('moves ', '') + '.'),
+      h('div', { className: 'tools two' }, h(Button, { className: 'btn alt', onClick: () => go(ask) }, 'Keep as is'), h(Button, { className: 'btn', onClick: () => go(ask + '+') }, 'Promote')))))));
 };
 const HUES = ['#ff5b4d', '#3fbf6b', '#ffc93c', '#4b93ff', '#b874ff', '#ff9430', '#ff86c8', '#2fd0d0', '#bd8a5e', '#dfe7ec'];
 const PIPS = [[], [4], [0, 8], [0, 4, 8], [0, 2, 6, 8], [0, 2, 4, 6, 8], [0, 2, 3, 5, 6, 8]];
@@ -950,7 +1059,7 @@ const LudoRoom = () => { // keep the screen awake while playing
 const Play = () => h(React.Fragment, null, h(Stage), game && !isLudo() && mode === 'room' && (side === 'W' || ui.crowd > 0) && h('div', { className: 'foot' },
   side === 'W' && live() && !ui.show.up && h(Button, { className: 'btn alt', onClick: takeSeat }, 'Take the empty seat'),
   h('p', { className: 'small', role: 'status' }, side === 'W' ? 'You’re in the audience' + (ui.crowd > 1 ? ' with ' + (ui.crowd - 1) + (ui.crowd > 2 ? ' others' : ' other') : '') : ui.crowd + ' watching')));
-const Stage = () => !game ? h('section', null, h('p', { id: 'say', 'aria-live': 'polite' }, ui.fault || 'Connecting'), ui.help && h('p', { className: 'small' }, ui.help)) : h(isLudo() ? LudoRoom : game.g === 'sudoku' ? (side === 'W' ? SudokuShow : Sudoku) : game.g === 'go' ? GoGame : game.g === 'backgammon' ? BackGame : boardy(game) ? ChessGame : Ttt, { key: isLudo() ? 'ludo' : side + (game.puz || game.g + (game.round || '')) });
+const Stage = () => !game ? h('section', null, h('p', { id: 'say', 'aria-live': 'polite' }, ui.fault || 'Connecting'), ui.help && h('p', { className: 'small' }, ui.help)) : h(isLudo() ? LudoRoom : game.g === 'sudoku' ? (side === 'W' ? SudokuShow : Sudoku) : game.g === 'go' ? GoGame : game.g === 'backgammon' ? BackGame : game.g === 'shogi' ? ShogiGame : boardy(game) ? ChessGame : Ttt, { key: isLudo() ? 'ludo' : side + (game.puz || game.g + (game.round || '')) });
 const Chat = () => {
   const [text, setText] = React.useState(''), [room, setRoom] = React.useState({}), view = React.useRef(null), up = reach();
   const open = o => { ui.chat = o; ui.unread = 0; ui.peek = ''; paint(); };
