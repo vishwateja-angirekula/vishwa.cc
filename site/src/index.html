@@ -27,7 +27,6 @@ p{margin:0;max-width:60ch}
 a{color:inherit}
 a:focus-visible{outline:3px solid var(--sea);outline-offset:4px}
 .wrap{max-width:1160px;margin:auto;padding-inline:max(5vw,20px)}
-.note{font-size:14px;opacity:.85}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation:none!important;transition:none!important}}
 .hero{position:relative;min-height:min(100svh,960px);overflow:hidden;background:#031b1b}
 .hero>svg{position:absolute;inset:0;width:100%;height:100%;display:none}.hero.flat>svg{display:block}#hero-ui{min-height:104px}
@@ -50,17 +49,10 @@ nav div{display:flex;gap:clamp(13px,3.6vw,22px)}
 .rail{height:48px;display:flex;align-items:center;touch-action:none;user-select:none;cursor:pointer}.line{width:100%;height:6px;border-radius:3px;background:#3a120b40}.done{background:var(--ink);border-radius:3px}
 .knob{width:28px;height:28px;border-radius:50%;background:var(--blush);border:5px solid var(--ink)}.knob:has(:focus-visible){outline:3px solid var(--blush);outline-offset:3px}
 @media(max-width:700px){.scale{grid-template-columns:minmax(0,1fr);gap:26px}.lens{width:min(100%,340px);margin:6px auto}.say{min-height:190px;align-self:start}.say p{font-size:19px}}
-#orbit{padding-block:clamp(48px,7vw,88px)}
-#orbit ul{list-style:none;margin:36px 0 20px;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:36px}
-#orbit svg{display:block;width:min(100%,210px);height:auto;margin-bottom:14px}
-#orbit h3{font-size:19px;margin-bottom:6px}
-@media(max-width:700px){#orbit ul{grid-template-columns:minmax(0,1fr);gap:26px}#orbit li{display:grid;grid-template-columns:96px minmax(0,1fr);gap:18px;align-items:center}#orbit svg{margin:0}}
-.pl{appearance:none;background:none;border:0;padding:0;margin:0;cursor:pointer;display:block;width:min(100%,210px);border-radius:50%;transition:transform .25s}.pl:not([data-disabled]):hover{transform:scale(1.05)}.pl:active{transform:scale(.95)}.pl:focus-visible{outline:3px solid var(--sea);outline-offset:4px}.pl.go svg{animation:hop .7s}@keyframes hop{40%{transform:translateY(-12px) rotate(14deg)}}#orbit .n{color:var(--sea);font-weight:600;margin-top:6px}
 #total{display:inline-flex;align-items:center;min-height:44px;margin-top:8px;font-weight:600;color:var(--sea);text-underline-offset:4px}#total[hidden]{display:none}
 .go2{font:inherit;font-weight:600;min-height:46px;padding:0 20px;border:0;border-radius:8px;background:var(--sea);color:var(--deep);cursor:pointer}
 .go2:focus-visible,.ctl:focus-visible,.star:focus-visible,.inp:focus-visible,.view:focus-visible{outline:3px solid var(--blush);outline-offset:3px}
 .hi .go2{display:block;margin-top:6px}
-.pl[data-disabled]{cursor:default;transform:none}.pl.no{opacity:.4}
 #visitors{background:var(--deep);padding-block:clamp(48px,7vw,88px)}
 #visitors p{margin-top:12px}#visitors .go2{margin-top:22px}
 .go2:hover,.ctl:hover{filter:brightness(1.08)}.go2:active,.ctl:active{transform:translateY(1px)}.go2[data-disabled]{opacity:.6}
@@ -106,7 +98,7 @@ setTimeout(function(){reveal(!document.querySelector('.hero.live'))},12000);
 <g transform="rotate(-9 600 620)"><g clip-path="url(#f)"><use href="#ring"/></g></g>
 </svg>
 <div class="wrap">
-<nav aria-label="Main"><a href="#about" lang="hi" style="font:26px 'Rozha One',serif">विश्व</a><div><a href="#about">About</a><a href="#orbit">Interests</a><a href="/play">Play</a></div></nav>
+<nav aria-label="Main"><a href="#about" lang="hi" style="font:26px 'Rozha One',serif">विश्व</a><div><a href="#about">About</a><a href="/play">Play</a></div></nav>
 <div class="hi"><h1>Hi, I’m Vishwa.</h1><p>The name is Sanskrit for “universe”. This is the small corner of it that’s mine.</p><div id="hero-ui"></div></div>
 </div>
 </header>
@@ -122,16 +114,6 @@ setTimeout(function(){reveal(!document.querySelector('.hero.live'))},12000);
 <li><h3>A phone</h3><small>About 15 centimetres</small><p>The games here are made to be played on one, with friends.</p></li>
 <li><h3>A pixel</h3><small>About 0.05 millimetres</small><p>I’m happiest this close in, partway through a project, with one small question I can’t leave alone.</p></li>
 </ol>
-</div></section>
-<section id="orbit"><div class="wrap">
-<h2>What I orbit around</h2>
-<p style="margin-top:12px">Pick one planet to visit. You only get one, so choose well.</p>
-<ul>
-<li data-k="building"><div class="slot"><svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="84" fill="#7fd6c2"/><path d="M24 78q40-26 74-4t84-6q4 18 2 34-46 22-84 4t-83 10q-2-20 7-38z" fill="#c4f0e4"/><path d="M130 22a84 84 0 0 1-50 160 84 84 0 1 0 50-160z" fill="#2f8f80" opacity=".6"/></svg></div><div><h3>Building</h3><p>Small, useful things that do one job well.</p><p class="n" aria-live="polite"></p></div></li>
-<li data-k="learning"><div class="slot"><svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="84" fill="#ffdccf"/><g fill="#eeb29f"><circle cx="70" cy="72" r="18"/><circle cx="112" cy="118" r="26"/><circle cx="62" cy="132" r="10"/><circle cx="122" cy="58" r="9"/></g><path d="M130 22a84 84 0 0 1-50 160 84 84 0 1 0 50-160z" fill="#b8705d" opacity=".5"/></svg></div><div><h3>Learning</h3><p>Following a question further than strictly necessary.</p><p class="n" aria-live="polite"></p></div></li>
-<li data-k="exploring"><div class="slot"><svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="84" fill="#ff6f52"/><path d="M20 120q50-40 90-14t74-14v26q-40 32-78 10t-82 18z" fill="#ffb59c"/><path d="M130 22a84 84 0 0 1-50 160 84 84 0 1 0 50-160z" fill="#8f2119" opacity=".5"/></svg></div><div><h3>Exploring</h3><p>New places, new ideas and the long way home.</p><p class="n" aria-live="polite"></p></div></li>
-</ul>
-<p class="note">Sample interests.</p>
 </div></section>
 <section id="visitors"><div class="wrap">
 <h2>The visitors’ stars</h2>

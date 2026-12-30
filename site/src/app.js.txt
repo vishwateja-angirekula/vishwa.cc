@@ -33,13 +33,6 @@ const StarIcon = ({ n }) => {
 };
 const plural = (n, word) => n.toLocaleString() + ' ' + word + (n === 1 ? '' : 's');
 
-// the three interest planets: their drawings stay in the page, Base UI makes them pressable
-const planets = [...document.querySelectorAll('#orbit li')].map(li => {
-  const slot = li.querySelector('.slot'), svg = slot.innerHTML;
-  slot.textContent = '';
-  return { k: li.dataset.k, title: li.querySelector('h3').textContent, slot, svg, count: li.querySelector('.n') };
-});
-
 let uni = null, press = () => {};
 
 function SpeedSelect({ value, onChange }) {
@@ -68,10 +61,9 @@ function NameForm({ onSave }) {
 }
 
 function App() {
-  const [data, setData] = useState({ rows: [], total: 0, counts: {}, me: null });
+  const [data, setData] = useState({ rows: [], total: 0, me: null });
   const [live, setLive] = useState(false), [open, setOpen] = useState(false), [who, setWho] = useState(''), [speed, setSpeed] = useState(still ? 0 : 1);
-  const [pick, setPick] = useState(null), [hop, setHop] = useState(''), [pickError, setPickError] = useState(null);
-  const { rows, total, counts, me } = data, wanted = useRef(0), key = me ? { n: me.n, token: me.token } : {};
+  const { rows, total, me } = data, wanted = useRef(0), key = me ? { n: me.n, token: me.token } : {};
   const list = useMemo(() => me ? [rows.find(r => r.n === me.n) || { n: me.n, name: me.name, mine: true }, ...rows.filter(r => r.n !== me.n)] : rows, [rows, me]);
 
   // the sky has a star for every visitor (the newest 300, plus everyone with a name); the list below only shows names
@@ -83,9 +75,9 @@ function App() {
   useEffect(() => {
     const people = (async () => {
       let mine = null;
-      if (navigator.cookieEnabled || write('t', 1)) { const old = read('planet'); mine = await api('/api/planets', old && old.token ? { n: old.n, token: old.token } : {}); write('planet', { n: mine.n, token: mine.token }); setPick(mine.pick || null); }
+      if (navigator.cookieEnabled || write('t', 1)) { const old = read('planet'); mine = await api('/api/planets', old && old.token ? { n: old.n, token: old.token } : {}); write('planet', { n: mine.n, token: mine.token }); }
       const d = await api('/api/planets');
-      setData({ rows: d.planets, total: d.total, counts: d.counts, me: mine });
+      setData({ rows: d.planets, total: d.total, me: mine });
     })().catch(() => {});
     const space = import('/universe.js').then(m => {
       uni = m.start({ host: hero, spec, label, still, pick: n => press(n), lost: () => { uni = null; hero.classList.remove('live'); hero.classList.add('flat'); setLive(false); setOpen(false); } });
@@ -113,21 +105,12 @@ function App() {
     return () => { el.removeEventListener('touchstart', touch); };
   }, []);
 
-  const choose = async k => {
-    if (pick) return;
-    setHop(k); setPickError(null);
-    try { if (!me) throw new Error('Your browser is blocking cookies, so this visit can’t be counted.'); const d = await api('/api/visits/' + k, key); setPick(d.pick); setData(s => ({ ...s, counts: d.counts })); }
-    catch (e) { setPickError({ k, text: e.message }); }
-  };
   const save = async name => { const d = await api('/api/name', { ...key, name }); setData(s => ({ ...s, me: { ...s.me, name: d.name }, rows: [{ n: s.me.n, name: d.name }, ...s.rows.filter(r => r.n !== s.me.n)] })); };
 
   return h(React.Fragment, null,
     createPortal(h(React.Fragment, null,
       total > 0 && h('a', { id: 'total', href: '#visitors' }, (me && me.back && me.name ? 'Welcome back, ' + me.name + '. ' : '') + plural(total, 'visitor') + ' so far' + (me && !me.name ? '. Name your star' : '')),
       live && h(Button, { className: 'go2', onClick: () => go() }, 'Fly to the stars')), document.getElementById('hero-ui')),
-    planets.map(p => h(React.Fragment, { key: p.k },
-      createPortal(h(Button, { className: 'pl' + (pick && pick !== p.k ? ' no' : '') + (hop === p.k ? ' go' : ''), 'aria-label': 'Visit ' + p.title, disabled: !!pick, onClick: () => choose(p.k), dangerouslySetInnerHTML: { __html: p.svg } }), p.slot),
-      createPortal(pickError && pickError.k === p.k ? pickError.text : counts[p.k] === undefined ? '\u00a0' : (counts[p.k] === 0 ? 'No visitors yet' : plural(counts[p.k], 'visitor')) + (pick === p.k ? ', including you' : ''), p.count))),
     createPortal(h(React.Fragment, null,
       h('p', { 'aria-live': 'polite' }, me ? (me.name ? 'The star ' + me.name + ' is yours. You’re visitor ' + me.n.toLocaleString() + '.' : 'You’re visitor ' + me.n.toLocaleString() + ', and your star is already in the sky. Add your name to it.') : 'Every visitor gets a star.'),
       me && !me.name && h(NameForm, { onSave: save }),
