@@ -64,11 +64,12 @@ const ready = (async () => { // the same visitor number the home page gives you
   shareStar(); hi(); if (side === 'X' && isLudo()) hostStar(); cast(); paint();
 });
 
-// ---------- chat between the two players
+// ---------- comments. In two-player games only the audience writes them, and the players talk by voice or video instead. In Ludo everyone can write.
 let chat = [], peekTimer = 0;
 const line1 = x => typeof x === 'string' ? x.replace(/\s+/g, ' ').trim().slice(0, 300) : '';
 const addChat = (x, me, by = '', n) => { chat = [...chat.slice(-199), { me, x, by, n: nameOk(n) }]; if (game) keep(); paint(); };
-const reach = () => live() || (side === 'X' && fans().length > 0);
+const canWrite = () => side === 'W' || isLudo();
+const reach = () => canWrite() && (live() || (side === 'X' && fans().length > 0));
 const sendChat = x => { x = line1(x); if (!x || !reach()) return false; const n = side === 'X' ? tag('host') : undefined; send({ t: 'chat', x, n }); if (side === 'X') toCrowd({ t: 'chat', x, by: 'X', n }); addChat(x, true); return true; };
 const hearChat = (x, by, n) => {
   if (!(x = line1(x))) return;
@@ -553,6 +554,36 @@ const adopt = g => {
   keep(); draw();
 };
 
+// ---------- voice and video between the two players. Both are off until someone turns them on, and nothing is sent until the other player joins.
+const call = { mic: null, cam: null, his: { mic: false, cam: false, ok: false }, ok: false, no: false, busy: '', oops: '', stream: null };
+const calling = () => call.his.mic || call.his.cam;
+const shareCall = () => { if (side !== 'W') send({ t: 'av', mic: !!call.mic, cam: !!call.cam, ok: call.ok }); };
+const patch = () => { // put my microphone and camera on the line, or take them off
+  if (!pc) return;
+  for (const t of pc.getTransceivers()) {
+    const mine = t.receiver.track.kind === 'audio' ? call.mic : call.cam;
+    t.sender.replaceTrack(call.his.ok ? mine : null).then(() => { const p = t.sender.getParameters(); if (mine && mine.kind === 'video' && p.encodings && p.encodings[0]) { p.encodings[0].maxBitrate = 450000; return t.sender.setParameters(p); } }).catch(() => {});
+  }
+};
+const openLines = () => { const all = pc.getTransceivers(); if (!all.length) return; for (const t of all) t.direction = 'sendrecv'; call.stream = new MediaStream(all.map(t => t.receiver.track)); patch(); };
+const hearCall = m => { const was = calling(); call.his = { mic: !!m.mic, cam: !!m.cam, ok: !!m.ok }; if (!was) call.no = false; patch(); paint(); };
+const mute = k => { const t = call[k]; if (t) { t.onended = null; t.stop(); } call[k] = null; };
+const hangUp = () => { mute('mic'); mute('cam'); call.ok = false; call.no = true; call.oops = ''; patch(); shareCall(); };
+const joinCall = () => { call.ok = true; call.no = false; shareCall(); paint(); };
+const flip = async k => { // turn my microphone or camera on or off
+  if (call.busy) return;
+  call.oops = '';
+  if (call[k]) { mute(k); patch(); shareCall(); return paint(); }
+  const what = k === 'mic' ? 'microphone' : 'camera';
+  call.busy = k; paint();
+  try {
+    if (!navigator.mediaDevices) throw Error();
+    const got = await navigator.mediaDevices.getUserMedia(k === 'mic' ? { audio: { echoCancellation: true, noiseSuppression: true } } : { video: { width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 20, max: 24 }, facingMode: 'user' } }), t = got.getTracks()[0];
+    if (gone || side === 'W') { t.stop(); } else { call[k] = t; t.onended = () => { mute(k); patch(); shareCall(); paint(); }; call.ok = true; call.no = false; patch(); shareCall(); }
+  } catch (e) { call.oops = e.name === 'NotAllowedError' ? 'Your ' + what + ' is blocked. Allow it in your browser’s settings for this site, then try again.' : e.name === 'NotFoundError' ? 'No ' + what + ' found on this device.' : 'Your ' + what + ' couldn’t start. Another app may be using it.'; }
+  call.busy = ''; paint();
+};
+
 // ---------- link between the two browsers
 const drop = () => { clearTimeout(timer); if (dc) { dc.onopen = dc.onclose = dc.onmessage = null; dc.close(); } if (pc) { pc.onicecandidate = pc.onconnectionstatechange = pc.ondatachannel = null; pc.close(); } pc = dc = null; queue = []; };
 const signal = m => { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ ...m, k: key })); };
@@ -580,7 +611,7 @@ const seatFan = async (w, ice, n = 0) => {
     let m; try { m = JSON.parse(e.data); } catch { return; }
     if (m.t === 'ping') f.dc.send('{"t":"pong"}');
     else if (m.t === 'hi' || m.t === 'act') { if (m.t === 'hi') f.name = nameOk(m.n); ludoHear(f, m); }
-    else if (m.t === 'chat' && line1(m.x) && Date.now() - f.at > 700) { f.at = Date.now(); const c = { t: 'chat', x: line1(m.x), by: 'a', n: tag(f.id) }; hearChat(c.x, 'a', c.n); send(c); for (const o of fans()) if (o !== f) o.dc.send(JSON.stringify(c)); }
+    else if (m.t === 'chat' && line1(m.x) && Date.now() - f.at > 700) { f.at = Date.now(); const c = { t: 'chat', x: line1(m.x), by: 'a', n: isLudo() ? tag(f.id) : f.name }; hearChat(c.x, 'a', c.n); send(c); for (const o of fans()) if (o !== f) o.dc.send(JSON.stringify(c)); }
   };
   try { await f.pc.setLocalDescription(); tellFan({ t: 'offer', d: f.pc.localDescription }); } catch { if (n < 3 && crowd.get(w) === f) setTimeout(() => seatFan(w, ice, n + 1), 400); }
 };
@@ -612,18 +643,18 @@ const watch = c => {
   c.onclose = draw;
   c.onmessage = e => { heard = Date.now(); let m; try { m = JSON.parse(e.data); } catch { return; } inbox = inbox.then(() => m.t === 'chat' ? hearChat(m.x, ['X', 'O'].includes(m.by) ? m.by : 'a', m.n) : m.t === 'show' ? see(m) : null).catch(() => {}); };
 };
-const reset = s => { side = s; game = mine = null; chat = []; met = false; ui.screen = 'play'; ui.crowd = 0; ui.show = { n: {}, up: false }; paint(); };
+const reset = s => { hangUp(); side = s; game = mine = null; chat = []; met = false; ui.screen = 'play'; ui.crowd = 0; ui.show = { n: {}, up: false }; paint(); };
 const takeSeat = () => { reset('O'); drop(); if (ws) ws.close(); };
 const wire = c => {
   dc = c;
   if (side === 'W') return watch(c);
   c.onopen = () => {
-    clearTimeout(timer); met = true; heard = Date.now(); ui.screen = 'play'; shareStar();
+    clearTimeout(timer); met = true; heard = Date.now(); ui.screen = 'play'; shareStar(); shareCall();
     if (game) { if (game.g === 'sudoku' && !mine.t0) mine.t0 = Date.now(); send({ t: 'sync', game }); if (game.g === 'sudoku') send({ t: 'prog', n: filled(), round: game.round }); keep(); }
     if (side === 'X') { link2.id = link2.name = ''; link2.star = 0; headcount(); } else hi();
     draw();
   };
-  c.onclose = draw;
+  c.onclose = () => { call.his = { mic: false, cam: false, ok: false }; draw(); };
   c.onmessage = e => {
     heard = Date.now();
     let m; try { m = JSON.parse(e.data); } catch { return; }
@@ -632,9 +663,10 @@ const wire = c => {
   };
   const take = m => {
     if (m.t === 'star') { stars[other(side)] = starOk(m); cast(); paint(); return; }
+    if (m.t === 'av') { if (!isLudo()) hearCall(m); return; }
     if (m.t === 'hi' || m.t === 'act') { if (side === 'X') { if (m.t === 'hi') link2.name = nameOk(m.n); ludoHear(link2, m); } }
     else if (m.t === 'show') { if (side === 'O') return see(m); }
-    else if (m.t === 'chat') { const n = side === 'X' ? tag(link2.id) : m.n; hearChat(m.x, side === 'O' && m.by === 'a' ? 'a' : '', n); if (side === 'X') toCrowd({ t: 'chat', x: line1(m.x), by: 'O', n }); }
+    else if (m.t === 'chat') { if (!isLudo() && (side === 'X' || m.by !== 'a')) return; const n = side === 'X' ? tag(link2.id) : m.n; hearChat(m.x, side === 'O' && m.by === 'a' ? 'a' : '', n); if (side === 'X') toCrowd({ t: 'chat', x: line1(m.x), by: 'O', n }); }
     else if (m.t === 'crowd') { if (side === 'O' && count(m.n)) { ui.crowd = m.n; paint(); } }
     else if (m.t === 'sync') adopt(m.game);
     else if (!game) return;
@@ -653,6 +685,7 @@ if (self.RTCPeerConnection && RTCPeerConnection.generateCertificate) RTCPeerConn
 const retry = n => { if (live() || gone) return; if (n > 1) return stuck(); chain = chain.then(() => live() || gone ? null : offerUp(n + 1)).catch(() => {}); };
 const offerUp = async n => {
   key = crypto.randomUUID(); begin(iceNow, n); wire(pc.createDataChannel('game'));
+  if (!isLudo()) { pc.addTransceiver('audio', { direction: 'sendrecv' }); pc.addTransceiver('video', { direction: 'sendrecv' }); openLines(); }
   try { await pc.setLocalDescription(); signal({ t: 'offer', d: pc.localDescription }); } catch { clearTimeout(timer); timer = setTimeout(() => retry(n), 300); }
 };
 const begin = (ice, n = 0) => {
@@ -674,7 +707,7 @@ const hear = async m => {
     if (!self.RTCPeerConnection) { ui.screen = 'play'; ui.fault = 'This browser can’t play with friends'; ui.help = 'Turn on WebRTC, or try another browser.'; paint(); return; }
     iceNow = m.ice;
     if (side === 'X') await offerUp(0);
-  } else if (m.t === 'offer' && side !== 'X') { key = m.k; begin(iceNow); await pc.setRemoteDescription(m.d); await flush(); await pc.setLocalDescription(); signal({ t: 'answer', d: pc.localDescription }); }
+  } else if (m.t === 'offer' && side !== 'X') { key = m.k; begin(iceNow); await pc.setRemoteDescription(m.d); openLines(); await flush(); await pc.setLocalDescription(); signal({ t: 'answer', d: pc.localDescription }); }
   else if (m.k !== key || !pc) return;
   else if (m.t === 'answer') { await pc.setRemoteDescription(m.d); await flush(); }
   else if (m.t === 'ice') { if (pc.remoteDescription) await pc.addIceCandidate(m.c).catch(() => {}); else queue.push(m.c); }
@@ -687,7 +720,7 @@ const dial = () => {
   ws.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch { return; } if (m.t === 'full') return side === 'W' ? leave('The audience is full. Try again in a bit.') : reset('W'); chain = chain.then(() => hear(m)).catch(() => {}); };
   ws.onclose = e => { if (gone || e.code === 4000) return; if (tries > 1) { ui.off = 'Can’t reach the game server. Still trying.'; paint(); } setTimeout(dial, Math.min(15000, 800 * 2 ** tries++)); };
 };
-const leave = why => { gone = true; drop(); if (ws) ws.close(); history.replaceState(null, '', '/play'); ui.oops = why || ''; show('home'); };
+const leave = why => { gone = true; hangUp(); drop(); if (ws) ws.close(); history.replaceState(null, '', '/play'); ui.oops = why || ''; show('home'); };
 
 // a side is locked per tab, so one browser can also play itself in two tabs
 const hold = s => navigator.locks ? new Promise(done => navigator.locks.request('ttt:' + room + ':' + s, { ifAvailable: true }, l => { done(!!l); return l ? new Promise(() => {}) : null; }).catch(() => done(true))) : Promise.resolve(true);
@@ -723,7 +756,13 @@ const who = s => s === side ? 'You' : named(s) || (side === 'W' ? 'Player ' + (s
 const they = s => named(s) || (side === 'W' ? 'Player ' + (s === 'X' ? 1 : 2) : 'Your friend');
 const wins = s => s === side ? 'You win!' : they(s) + ' wins';
 const turns = s => s === side ? 'Your turn' : they(s) + '’s turn';
-const Pal = ({ s, children }) => h('span', { className: 'pal' }, h(StarPic, { n: (starOf(s) || {}).n }), h('span', { className: 'bdg' }, children));
+const camOn = s => side !== 'W' && !isLudo() && live() && (s === side ? !!call.cam : call.ok && call.his.cam);
+const Film = ({ s }) => { // the picture only: sound is played by Dock, which stays put when a new round starts
+  const el = React.useRef(null), own = s === side, src = React.useMemo(() => own ? new MediaStream([call.cam]) : call.stream, [own ? call.cam : call.stream]);
+  React.useEffect(() => { el.current.srcObject = src; el.current.play().catch(() => {}); }, [src]);
+  return h('video', { ref: el, playsInline: true, autoPlay: true, muted: true, className: own ? 'own' : '', 'aria-label': own ? 'Your camera' : 'Your friend’s camera' });
+};
+const Pal = ({ s, children }) => h('span', { className: 'pal' + (camOn(s) ? ' film' : '') }, camOn(s) ? h(Film, { s }) : h(StarPic, { n: (starOf(s) || {}).n }), h('span', { className: 'bdg' }, children));
 const linked = () => live() && (side !== 'W' || ui.show.up);
 const waiting = () => side === 'W' ? 'Waiting for the players' : met ? 'Waiting for your friend to come back' : 'Connecting';
 const link = () => location.origin + '/play#' + room;
@@ -785,6 +824,7 @@ const Ttt = () => {
 const clock = ms => { const s = Math.floor(ms / 1000); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const Clock = ({ stop }) => { const [, tick] = React.useState(0); React.useEffect(() => { if (stop) return; const t = setInterval(() => tick(n => n + 1), 1000); return () => clearInterval(t); }, [stop]); return h('span', { className: 'clock' }, clock(stop || (mine.t0 ? Date.now() - mine.t0 : 0))); };
 const Bar = ({ name, n, max, friend }) => h(Progress.Root, { className: 'prog' + (friend ? ' friend' : ''), value: n, max }, h(Progress.Label, { className: 'whose' }, h(StarPic, { n: (starOf(friend ? other(side) : side) || {}).n }), h('span', null, name)), h(Progress.Track, { className: 'track' }, h(Progress.Indicator, { className: 'fill' })), h('b', null, game[friend ? other(side) : side] + (champ() === (friend ? other(side) : side) ? 1 : 0)));
+const Faces = () => mode === 'room' && ['X', 'O'].some(camOn) ? h('div', { className: 'score faces' }, ['X', 'O'].map(x => h('div', { key: x }, h(Pal, { s: x }), h('span', null, h('small', null, who(x)))))) : null;
 const Sudoku = () => {
   const [at, setAt] = React.useState(-1), [pencil, setPencil] = React.useState(false), grid = React.useRef(null);
   const alone = mode === 'solo', w = champ(), cells = mine.cells, blanks = [...game.puz].filter(c => c === '.').length, v = at >= 0 ? cells[at] : '.';
@@ -803,7 +843,7 @@ const Sudoku = () => {
   const say = w ? (alone ? 'Solved in ' + clock(my) : w === side ? 'You win!' : they(other(side)) + ' finished first') : ui.fault || (!alone && !live() ? (met ? 'Your friend dropped out. Keep going!' : 'Connecting') : cells.includes('.') || cells === sol ? '' : 'Something doesn’t add up');
   return h('section', { onKeyDown: keys },
     h('div', { className: 'info' }, h('span', null, LEVELS.find(l => l.value === game.lv).label + ' Sudoku'), h(Clock, { stop: w ? game[w === 'X' ? 'tx' : 'to'] : 0 })),
-    !alone && h('div', { className: 'race' }, h(Bar, { name: 'You', n: Math.min(blanks, filled()), max: blanks }), h(Bar, { name: who(other(side)), n: Math.min(blanks, pal), max: blanks, friend: true })),
+    !alone && h(Faces), h('div', { className: 'race' }, h(Bar, { name: 'You', n: Math.min(blanks, filled()), max: blanks }), h(Bar, { name: who(other(side)), n: Math.min(blanks, pal), max: blanks, friend: true })),
     say && h('p', { id: 'say', 'aria-live': 'polite' }, say), ui.help && h('p', { className: 'small' }, ui.help),
     h('div', { id: 'grid', ref: grid, role: 'group', 'aria-label': 'Sudoku grid' }, [...cells].map((c, i) => {
       const cls = ['sq', i % 9 === 2 || i % 9 === 5 ? 'r3' : '', [2, 5].includes(Math.floor(i / 9)) ? 'b3' : '', game.puz[i] !== '.' ? 'given' : '', i === at ? 'sel1' : v !== '.' && c === v ? 'same' : at >= 0 && peers[at].includes(i) ? 'near' : '', clash(i) ? 'clash' : ''].filter(Boolean).join(' ');
@@ -1056,11 +1096,38 @@ const LudoRoom = () => { // keep the screen awake while playing
   React.useEffect(() => { let l; const on = () => { if (!document.hidden && navigator.wakeLock) navigator.wakeLock.request('screen').then(x => { l = x; }, () => {}); }; on(); document.addEventListener('visibilitychange', on); return () => { document.removeEventListener('visibilitychange', on); if (l) l.release().catch(() => {}); }; }, []);
   return h(game.st === 'lobby' ? Lobby : Ludo, { key: game.round });
 };
-const Play = () => h(React.Fragment, null, h(Stage), game && !isLudo() && mode === 'room' && (side === 'W' || ui.crowd > 0) && h('div', { className: 'foot' },
-  side === 'W' && live() && !ui.show.up && h(Button, { className: 'btn alt', onClick: takeSeat }, 'Take the empty seat'),
-  h('p', { className: 'small', role: 'status' }, side === 'W' ? 'You’re in the audience' + (ui.crowd > 1 ? ' with ' + (ui.crowd - 1) + (ui.crowd > 2 ? ' others' : ' other') : '') : ui.crowd + ' watching')));
+const ICONS = {
+  mic: [['rect', { x: 9, y: 3, width: 6, height: 11, rx: 3 }], ['path', { d: 'M5.5 11a6.500 6.500 0 0 0 13 0M12 17.500V21' }]],
+  cam: [['rect', { x: 3, y: 6.5, width: 12.5, height: 11, rx: 2.5 }], ['path', { d: 'M15.500 10.500L21 7.500v9l-5.500-3' }]],
+  end: [['path', { d: 'M3 14.500c5.500-5 12.500-5 18 0l-2 3-4-1.500v-3c-2-.6-4-.6-6 0v3L5 17.500z' }]],
+  talk: [['path', { d: 'M4 5h16v11H11l-4.500 4v-4H4z' }]]
+};
+const Icon = ({ k, off }) => h('svg', { width: 24, height: 24, viewBox: '0 0 24 24', 'aria-hidden': true, fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' }, ICONS[k].map((x, i) => h(x[0], { key: i, ...x[1] })), off && h('path', { d: 'M4 3.500l16 17' }));
+const canCall = () => ui.screen === 'play' && mode === 'room' && !!game && !isLudo() && side !== 'W';
+const Sound = () => {
+  const el = React.useRef(null), [quiet, setQuiet] = React.useState(false), go = () => el.current && el.current.play().then(() => setQuiet(false), e => { if (e.name === 'NotAllowedError') setQuiet(true); });
+  React.useEffect(() => { el.current.srcObject = call.stream; if (call.stream) go(); }, [call.stream]);
+  return h(React.Fragment, null, h('audio', { ref: el, autoPlay: true }), quiet && h(Button, { className: 'btn', onClick: go }, 'Tap to hear your friend'));
+};
+// the bar at the bottom: microphone, camera and comments, with invites and new comments popping up above it
+const Dock = () => {
+  const call2 = canCall(), him = they(other(side)), short = named(other(side)) || 'your friend', his = calling(), invite = call2 && his && !call.ok && !call.no, on = call2 && live() && call.ok && (his || call.mic || call.cam);
+  const people1 = ui.crowd > 0 ? ui.crowd + ' watching' : '', note = on ? (!call.his.ok ? 'Waiting for ' + short + ' to join. ' : call.his.mic ? 'Talking with ' + short + '. ' : him + ' is muted. ') + 'Watchers here can’t see or hear it.' : isLudo() ? '' : side === 'W' ? 'You’re in the audience' + (ui.crowd > 1 ? ' with ' + (ui.crowd - 1) + (ui.crowd > 2 ? ' others' : ' other') : '') : people1;
+  const key1 = (k, name) => h(Toggle, { key: k, className: 'dkey', pressed: !!call[k], disabled: !live() && !call[k], 'aria-label': (k === 'mic' ? 'Microphone' : 'Camera') + (call[k] ? ', on' : ', off'), onPressedChange: () => flip(k) }, h(Icon, { k, off: !call[k] }), name);
+  return h(React.Fragment, null,
+    h('div', { className: 'pops' },
+      call2 && call.oops && h('div', { className: 'pop1', role: 'alert' }, h('p', null, call.oops), h(Button, { className: 'btn alt', onClick: () => { call.oops = ''; paint(); } }, 'OK')),
+      invite && h('div', { className: 'pop1' }, h('p', { role: 'status' }, him + (call.his.cam ? ' turned on their camera' : ' wants to talk')), h(Button, { className: 'btn alt', onClick: () => { call.no = true; paint(); } }, 'Not now'), h(Button, { className: 'btn', onClick: joinCall }, 'Join')),
+      on && his && h(Sound), h(Peek)),
+    h('div', { className: 'dock' }, note && h('p', { role: 'status' }, note),
+      h('div', { className: 'keys' }, call2 && [key1('mic', 'Mic'), key1('cam', 'Camera')], h(Comments), on && h(Button, { className: 'dkey end', onClick: () => { hangUp(); paint(); } }, h(Icon, { k: 'end' }), 'Leave call'))));
+};
+const Play = () => h(React.Fragment, null,
+  h(Stage),
+  side === 'W' && game && !isLudo() && live() && !ui.show.up && h(Button, { className: 'btn alt', onClick: takeSeat }, 'Take the empty seat'),
+  game && mode === 'room' && h(Dock));
 const Stage = () => !game ? h('section', null, h('p', { id: 'say', 'aria-live': 'polite' }, ui.fault || 'Connecting'), ui.help && h('p', { className: 'small' }, ui.help)) : h(isLudo() ? LudoRoom : game.g === 'sudoku' ? (side === 'W' ? SudokuShow : Sudoku) : game.g === 'go' ? GoGame : game.g === 'backgammon' ? BackGame : game.g === 'shogi' ? ShogiGame : boardy(game) ? ChessGame : Ttt, { key: isLudo() ? 'ludo' : side + (game.puz || game.g + (game.round || '')) });
-const Chat = () => {
+const Comments = () => {
   const [text, setText] = React.useState(''), [room, setRoom] = React.useState({}), view = React.useRef(null), up = reach();
   const open = o => { ui.chat = o; ui.unread = 0; ui.peek = ''; paint(); };
   React.useEffect(() => { const t = setTimeout(() => { if (view.current) view.current.scrollTop = 1e9; }, 30); return () => clearTimeout(t); }, [ui.chat, chat.length, room.maxHeight]);
@@ -1070,18 +1137,18 @@ const Chat = () => {
     fit(); v.addEventListener('resize', fit); v.addEventListener('scroll', fit);
     return () => { v.removeEventListener('resize', fit); v.removeEventListener('scroll', fit); };
   }, [ui.chat]);
-  return h(React.Fragment, null, h(Dialog.Root, { open: ui.chat, onOpenChange: open },
-    h(Dialog.Trigger, { className: 'talk', 'aria-label': ui.unread ? 'Chat, ' + ui.unread + ' new' : 'Chat' }, 'Chat', ui.unread > 0 && h('b', null, ui.unread > 9 ? '9+' : ui.unread)),
+  return h(Dialog.Root, { open: ui.chat, onOpenChange: open },
+    h(Dialog.Trigger, { className: 'dkey', 'aria-label': ui.unread ? 'Comments, ' + ui.unread + ' new' : 'Comments' }, h(Icon, { k: 'talk' }), 'Comments', ui.unread > 0 && h('b', null, ui.unread > 9 ? '9+' : ui.unread)),
     h(Dialog.Portal, null, h(Dialog.Backdrop, { className: 'back thin' }), h(Dialog.Popup, { className: 'sheet', style: room },
-      h('div', { className: 'info' }, h(Dialog.Title, null, 'Chat'), h(Dialog.Close, { className: 'btn alt' }, 'Close')),
-      h(ScrollArea.Root, { className: 'area' }, h(ScrollArea.Viewport, { className: 'view', ref: view }, h(ScrollArea.Content, null, h('div', { className: 'msgs', role: 'log', 'aria-label': 'Messages' }, chat.length ? chat.map((c, i) => h('p', { key: i, className: c.me ? 'me' : '' }, c.n && !c.me ? h('small', null, c.n) : c.by ? h('small', null, c.by === 'a' ? 'Audience' : who(c.by)) : h('span', { className: 'sr' }, c.me ? 'You: ' : 'Friend: '), c.x)) : h('small', null, isLudo() ? 'Say hi to everyone.' : side === 'W' ? 'Say hi to the players.' : 'Say hi to your friend.')))), h(ScrollArea.Scrollbar, { className: 'bar' }, h(ScrollArea.Thumb, { className: 'thumb' }))),
-      h(Form, { className: 'row', onSubmit: e => { e.preventDefault(); if (sendChat(text)) setText(''); } }, h(Input, { className: 'inp', 'aria-label': 'Message', placeholder: up ? 'Message' : isLudo() ? 'Nobody else is here yet' : side === 'W' ? 'Reconnecting' : 'Your friend is away', maxLength: 300, autoComplete: 'off', enterKeyHint: 'send', value: text, onValueChange: v => setText(v) }), h(Button, { type: 'submit', className: 'btn', disabled: !up || !text.trim(), focusableWhenDisabled: true }, 'Send'))))),
-    h('div', { role: 'status', className: 'peek' }, ui.peek && h(Button, { onClick: () => open(true) }, ui.peek)));
+      h('div', { className: 'info' }, h(Dialog.Title, null, 'Comments'), h(Dialog.Close, { className: 'btn alt' }, 'Close')),
+      h(ScrollArea.Root, { className: 'area' }, h(ScrollArea.Viewport, { className: 'view', ref: view }, h(ScrollArea.Content, null, h('div', { className: 'msgs', role: 'log', 'aria-label': 'Messages' }, chat.length ? chat.map((c, i) => h('p', { key: i, className: c.me ? 'me' : '' }, c.n && !c.me ? h('small', null, c.n) : c.by ? h('small', null, c.by === 'a' ? 'Audience' : who(c.by)) : h('span', { className: 'sr' }, c.me ? 'You: ' : 'Friend: '), c.x)) : h('small', null, canWrite() ? 'No comments yet. Write the first one.' : 'Comments from the audience show up here.')))), h(ScrollArea.Scrollbar, { className: 'bar' }, h(ScrollArea.Thumb, { className: 'thumb' }))),
+      canWrite() && h(Form, { className: 'row', onSubmit: e => { e.preventDefault(); if (sendChat(text)) setText(''); } }, h(Input, { className: 'inp', 'aria-label': 'Comment', placeholder: up ? 'Write a comment' : isLudo() ? 'Nobody else is here yet' : 'Reconnecting', maxLength: 300, autoComplete: 'off', enterKeyHint: 'send', value: text, onValueChange: v => setText(v) }), h(Button, { type: 'submit', className: 'btn', disabled: !up || !text.trim(), focusableWhenDisabled: true }, 'Send')))));
 };
+const Peek = () => h('div', { role: 'status', className: 'peek' }, ui.peek && h(Button, { onClick: () => { ui.chat = true; ui.unread = 0; ui.peek = ''; paint(); } }, ui.peek));
 const App = () => {
   const [, set] = React.useState(0);
   paint = () => set(n => n + 1);
-  return h(React.Fragment, null, h('header', null, h('a', { href: '/', className: 'logo', lang: 'hi', 'aria-label': 'Vishwa, home' }, 'विश्व'), ui.screen !== 'home' && h('div', { className: 'nav' }, ui.screen === 'play' && mode === 'room' && game && h(Chat), h('a', { href: '/play' }, 'All games'))), h('main', null, h({ home: Home, wait: Wait, play: Play }[ui.screen])));
+  return h(React.Fragment, null, h('header', null, h('a', { href: '/', className: 'logo', lang: 'hi', 'aria-label': 'Vishwa, home' }, 'विश्व'), ui.screen !== 'home' && h('div', { className: 'nav' }, h('a', { href: '/play' }, 'All games'))), h('main', { className: ui.screen === 'play' && game ? 'on ' + (mode === 'room' ? 'docked ' : '') + 'g-' + game.g : '' }, h({ home: Home, wait: Wait, play: Play }[ui.screen])));
 };
 createRoot(document.getElementById('app')).render(h(App));
 ready();

@@ -11,6 +11,7 @@ Merging into `main` publishes to vishwa.cc, so only merge what's ready for visit
 
 - Never show players how they're connected (no "connected through Cloudflare" text).
 - Buttons, menus, dialogs, tabs and inputs come from [Base UI](https://base-ui.com), not hand-made or browser defaults.
+- In two-player games the audience writes comments and the players don't chat. Players can turn on voice and video, which start off, send nothing until the other player joins, and are never sent to the audience.
 - Everything has to work on a 320px wide phone.
 - Show the loading screen until a page is ready.
 - The विश्व logo stays in Rozha One.
