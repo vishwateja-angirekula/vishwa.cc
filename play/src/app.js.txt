@@ -12,7 +12,7 @@ const LEVELS = [{ value: 'easy', label: 'Easy' }, { value: 'medium', label: 'Med
 
 let mode = '', room = '', side = '', pid = '', game = null, mine = null, sol = '', pal = 0, last = -1, met = false;
 let ws = null, pc = null, dc = null, key = '', queue = [], timer = 0, tries = 0, gone = false, iceNow = [], heard = 0;
-const ui = { screen: 'home', oops: '', off: '', fault: '', help: '', chat: false, unread: 0, peek: '', crowd: 0, show: { n: {}, up: false } };
+const ui = { screen: 'home', oops: '', off: '', fault: '', help: '', chat: false, unread: 0, peek: '', crowd: 0, me: -1, show: { n: {}, up: false } };
 let paint = () => {};
 const show = s => { ui.screen = s; paint(); };
 const draw = () => { ui.fault = ui.help = ''; cast(); paint(); };
@@ -32,12 +32,13 @@ const party = async () => {
 // ---------- chat between the two players
 let chat = [], peekTimer = 0;
 const line1 = x => typeof x === 'string' ? x.replace(/\s+/g, ' ').trim().slice(0, 300) : '';
-const addChat = (x, me, by = '') => { chat = [...chat.slice(-199), { me, x, by }]; if (game) keep(); paint(); };
-const sendChat = x => { x = line1(x); if (!x || !live()) return false; send({ t: 'chat', x }); if (side === 'X') toCrowd({ t: 'chat', x, by: 'X' }); addChat(x, true); return true; };
-const hearChat = (x, by) => {
+const addChat = (x, me, by = '', n) => { chat = [...chat.slice(-199), { me, x, by, n: nameOk(n) }]; if (game) keep(); paint(); };
+const reach = () => live() || (side === 'X' && fans().length > 0);
+const sendChat = x => { x = line1(x); if (!x || !reach()) return false; const n = side === 'X' ? tag('host') : undefined; send({ t: 'chat', x, n }); if (side === 'X') toCrowd({ t: 'chat', x, by: 'X', n }); addChat(x, true); return true; };
+const hearChat = (x, by, n) => {
   if (!(x = line1(x))) return;
-  if (!ui.chat) { ui.unread++; ui.peek = x; clearTimeout(peekTimer); peekTimer = setTimeout(() => { ui.peek = ''; paint(); }, 5000); }
-  addChat(x, false, by);
+  if (!ui.chat) { ui.unread++; ui.peek = (nameOk(n) ? nameOk(n) + ': ' : '') + x; clearTimeout(peekTimer); peekTimer = setTimeout(() => { ui.peek = ''; paint(); }, 5000); }
+  addChat(x, false, by, n);
 };
 
 // ---------- tic-tac-toe
@@ -199,16 +200,100 @@ const chessMsg = m => {
   else if (m.t === 'decline') { offer = ''; asked = 0; draw(); }
 };
 
+// ---------- ludo for 2 to 10 players. The host's browser runs the game; everyone else sends it their taps.
+// The board has an arm per player (at least four). A piece is -1 in its yard, then counts steps from its start square.
+const SEATS = 10, STEP = 110;
+const dims = n => { const L = n < 5 ? 6 : n < 7 ? 5 : 4, P = 2 * L + 1, T = P * n - 1; return { L, P, T, H: T + L - 1 }; };
+const cellOf = (n, arm, k) => { const { L, P } = dims(n); return (arm * P + L + 2 + k) % (P * n); };
+const isSafe = (n, c) => { const { L, P } = dims(n); return c % P === L + 2 || c % P === L - 3; };
+const newLudo = name => ({ g: 'ludo', st: 'lobby', n: 4, pk: 0, need: 4, seats: [{ name, on: true, bot: false, arm: 0, pos: [] }], turn: 0, roll: 0, die: 0, six: 0, rank: [], note: '', seq: 0, round: 1 });
+const ludoMoves = g => { const { H } = dims(g.n); return g.roll && g.six < 3 ? g.seats[g.turn].pos.map((x, i) => i).filter(i => { const x = g.seats[g.turn].pos[i]; return x < 0 ? g.roll === 6 : x < H && x + g.roll <= H; }) : []; };
+const ludoNext = g => { let t = g.turn; do t = (t + 1) % g.seats.length; while (g.rank.includes(t)); return { ...g, turn: t, roll: 0, six: 0 }; };
+const ludoStart = g => {
+  const k = g.seats.length, n = Math.max(4, k), pk = g.pk || (k > 4 ? 2 : 4); // bigger boards start with one piece already out, and with 7 or more players one piece home is enough
+  return { ...g, st: 'play', n, need: !g.pk && k > 6 ? 1 : pk, seats: g.seats.map((x, i) => ({ ...x, arm: k === 2 ? i * 2 : i, pos: Array.from({ length: pk }, (_, j) => k > 4 && !j ? 0 : -1) })), turn: (g.round - 1) % k, roll: 0, die: 0, six: 0, rank: [], note: '' };
+};
+const ludoRoll = (g, d) => ({ ...g, roll: d, die: d, six: d === 6 ? g.six + 1 : 0, note: '' });
+const ludoGo = (g, i) => {
+  const { T, H } = dims(g.n), me = g.seats[g.turn], to = me.pos[i] < 0 ? 0 : me.pos[i] + g.roll, c = to < T ? cellOf(g.n, me.arm, to) : -1, hit = [];
+  let seats = g.seats.map((x, s) => s === g.turn ? { ...x, pos: x.pos.map((v, j) => j === i ? to : v) } : c < 0 || isSafe(g.n, c) ? x : { ...x, pos: x.pos.map(v => v >= 0 && v < T && cellOf(g.n, x.arm, v) === c ? (hit.push(x.name), -1) : v) });
+  let out = { ...g, seats, note: hit.length ? me.name + ' sent ' + [...new Set(hit)].join(' and ') + ' back' : to === H ? me.name + ' got a piece home' : '' };
+  if (seats[g.turn].pos.filter(v => v === H).length >= g.need) {
+    out = { ...out, rank: [...g.rank, g.turn] };
+    out.note = me.name + ' finished ' + ['first', 'second', 'third'][g.rank.length];
+    return out.rank.length >= Math.min(3, seats.length - 1) ? { ...out, st: 'done', roll: 0 } : ludoNext(out);
+  }
+  return g.roll === 6 || hit.length || to === H ? { ...out, roll: 0 } : ludoNext(out);
+};
+const ludoBest = g => { // what the computer plays
+  const { T, H } = dims(g.n), me = g.seats[g.turn];
+  const worth = i => { const to = me.pos[i] < 0 ? 0 : me.pos[i] + g.roll, now = me.pos[i], c = to < T ? cellOf(g.n, me.arm, to) : -1; const hit = c >= 0 && !isSafe(g.n, c) && g.seats.some((x, s) => s !== g.turn && x.pos.some(v => v >= 0 && v < T && cellOf(g.n, x.arm, v) === c)); return (to === H ? 500 : 0) + (hit ? 400 : 0) + (now < 0 ? 300 : 0) + (to >= T && now < T ? 200 : 0) + (c >= 0 && isSafe(g.n, c) ? 90 : 0) - (now >= 0 && now < T && isSafe(g.n, cellOf(g.n, me.arm, now)) ? 60 : 0) + Math.max(0, now) / H * 50; };
+  return ludoMoves(g).sort((a, b) => worth(b) - worth(a))[0];
+};
+const ludoOk = g => ['lobby', 'play', 'done'].includes(g.st) && Number.isInteger(g.n) && g.n >= 4 && g.n <= SEATS && [0, 1, 2, 4].includes(g.pk) && Array.isArray(g.seats) && g.seats.length > 0 && g.seats.length <= SEATS && g.need > 0 && g.need < 5 && ['turn', 'roll', 'die', 'six', 'seq', 'round', 'need'].every(k => count(g[k])) && g.turn < g.seats.length && g.roll < 7 && g.die < 7 && typeof g.note === 'string' && Array.isArray(g.rank) && g.rank.length <= 3 && g.rank.every(x => count(x) && x < g.seats.length) &&
+  g.seats.every(x => x && typeof x.name === 'string' && count(x.arm) && x.arm < g.n && Array.isArray(x.pos) && x.pos.length <= 4 && x.pos.every(v => Number.isInteger(v) && v >= -1 && v <= dims(g.n).H));
+const ludoClean = g => ({ g: 'ludo', st: g.st, n: g.n, pk: g.pk, need: g.need, seats: g.seats.map(x => ({ name: x.name.slice(0, 14), on: !!x.on, bot: !!x.bot, arm: x.arm, pos: [...x.pos] })), turn: g.turn, roll: g.roll, die: g.die, six: g.six, rank: [...g.rank], note: g.note.slice(0, 90), seq: g.seq, round: g.round });
+
+// seats are matched to people by a private id that only the host sees
+const isLudo = () => !!game && game.g === 'ludo';
+const nameOk = x => line1(x).slice(0, 14);
+const link2 = { id: '' }; // who is on the host's first link
+const seatId = () => { const k = 'ttt:' + room + ':L'; let v = load(k); if (!v || !v.id) save(k, v = { id: crypto.randomUUID(), at: Date.now() }); return v.id; };
+const hi = () => send({ t: 'hi', id: seatId(), n: nameOk(load('play:name')) });
+const people = () => [...fans(), ...(live() ? [{ id: link2.id, dc }] : [])];
+const seatAt = id => id && mine && mine.ids ? mine.ids.indexOf(id) : -1;
+const attend = () => { const on = new Set(['host', ...people().map(x => x.id)]); if (game.seats.some((x, i) => x.on !== (x.bot || on.has(mine.ids[i])))) game = { ...game, seats: game.seats.map((x, i) => ({ ...x, on: x.bot || on.has(mine.ids[i]) })) }; };
+const castLudo = () => {
+  attend(); ui.me = seatAt('host');
+  const m = scene(), s = JSON.stringify(m); if (s === shown) return; shown = s;
+  for (const x of people()) try { x.dc.send(JSON.stringify({ ...m, you: seatAt(x.id) })); } catch {}
+};
+const setLudo = g => { const k = game.rank.length; game = { ...g, seq: game.seq + 1 }; if (game.rank.length > k) party(); keep(); draw(); };
+const sit = (id, name, bot) => { if (game.st !== 'lobby' || game.seats.length >= SEATS) return; mine = { ids: [...mine.ids, id] }; setLudo({ ...game, seats: [...game.seats, { name, on: true, bot: !!bot, arm: 0, pos: [] }] }); };
+const unsit = i => { if (game.st !== 'lobby' || !i) return; mine = { ids: mine.ids.filter((_, j) => j !== i) }; setLudo({ ...game, seats: game.seats.filter((_, j) => j !== i) }); };
+const rename = (i, name) => { if (i < 0 || !name || game.seats[i].name === name) return; setLudo({ ...game, seats: game.seats.map((x, j) => j === i ? { ...x, name } : x) }); };
+const ludoAct = (i, a, v) => {
+  if (game.st !== 'play' || i < 0 || i !== game.turn) return;
+  if (a === 'roll' && !game.roll) setLudo(ludoRoll(game, dice()));
+  else if (a === 'go' && ludoMoves(game).includes(v)) setLudo(ludoGo(game, v));
+};
+const dice = () => { let x; do x = crypto.getRandomValues(new Uint8Array(1))[0]; while (x > 251); return x % 6 + 1; };
+const ludoHear = (who, m) => { // host only
+  if (!isLudo()) return;
+  if (m.t === 'hi') {
+    if (typeof m.id !== 'string' || m.id.length < 20 || m.id.length > 60) return;
+    who.id = m.id; shown = '';
+    if (seatAt(m.id) < 0) sit(m.id, nameOk(m.n) || 'Player ' + (game.seats.length + 1)); else if (nameOk(m.n)) rename(seatAt(m.id), nameOk(m.n));
+    draw();
+  } else if (m.a === 'name') rename(seatAt(who.id), nameOk(m.v)); else if (count(m.seq) && m.seq === game.seq) ludoAct(seatAt(who.id), m.a, m.v);
+};
+const act = (a, v) => { if (side === 'X') { if (a === 'name') rename(0, nameOk(v)); else ludoAct(0, a, v); } else send({ t: 'act', a, v, seq: game.seq }); };
+const beginLudo = () => { const keepers = game.seats.map((x, i) => i).filter(i => game.seats[i].on); mine = { ids: keepers.map(i => mine.ids[i]) }; const seats = keepers.map(i => game.seats[i]); if (seats.length > 1) setLudo(ludoStart({ ...game, seats })); else draw(); };
+const ludoLobby = () => { setLudo({ ...game, st: 'lobby', round: game.round + 1, rank: [], note: '', roll: 0, die: 0, turn: 0, seats: game.seats.map(x => ({ ...x, pos: [], arm: 0 })) }); shown = ''; for (const x of people()) if (x.id && seatAt(x.id) < 0) sit(x.id, x.name || 'Player ' + (game.seats.length + 1)); };
+// the host moves things along: passes, single choices, computer players, and anyone away or slower than 25 seconds
+let beat = -1, since = 0;
+setInterval(() => {
+  if (side !== 'X' || !isLudo() || game.st !== 'play') return;
+  if (beat !== game.seq) { beat = game.seq; since = Date.now(); return; }
+  const age = Date.now() - since, x = game.seats[game.turn], idle = x.bot || !x.on;
+  if (!game.roll) { if (age > (idle ? 1100 : 25000)) ludoAct(game.turn, 'roll'); return; }
+  const ms = ludoMoves(game);
+  if (!ms.length) { if (age > 1500) setLudo(ludoNext(game)); }
+  else if (new Set(ms.map(i => x.pos[i])).size === 1 ? age > 900 : age > (idle ? 1200 : 25000)) ludoAct(game.turn, 'go', ludoBest(game));
+}, 200);
+
 const valid = g => {
   if (!g || typeof g !== 'object') return false;
+  if (g.g === 'ludo') return ludoOk(g);
   if (g.g === 'sudoku') return LEVELS.some(l => l.value === g.lv) && typeof g.puz === 'string' && /^[1-9.]{81}$/.test(g.puz) && ['round', 'X', 'O', 'tx', 'to'].every(k => count(g[k])) && solve(g.puz, 2).length === 1;
   if (boardy(g)) return (g.g !== 'chess' || !!Chess) && ['X', 'O'].includes(g.w) && ['', 'draw', 'rX', 'rO'].includes(g.end) && ['round', 'X', 'O', 'D'].every(k => count(g[k])) && typeof g.m === 'string' && g.m.length < 6000 && /^(([a-h][1-8]){2}[qrbn]?( (?=.)|$))*$/.test(g.m) && !!replay(g.m, g.g);
   return typeof g.b === 'string' && /^[XO.]{9}$/.test(g.b) && ['X', 'O'].includes(g.turn) && ['X', 'O'].includes(g.first) && ['X', 'O', 'D', 'seq'].every(k => count(g[k]));
 };
-const clean = g => g.g === 'sudoku' ? { g: 'sudoku', lv: g.lv, puz: g.puz, round: g.round, X: g.X, O: g.O, tx: g.tx, to: g.to } : boardy(g) ? { g: g.g, w: g.w, m: g.m, end: g.end, round: g.round, X: g.X, O: g.O, D: g.D } : { g: 'ttt', b: g.b, turn: g.turn, first: g.first, X: g.X, O: g.O, D: g.D, seq: g.seq };
+const clean = g => g.g === 'ludo' ? ludoClean(g) : g.g === 'sudoku' ? { g: 'sudoku', lv: g.lv, puz: g.puz, round: g.round, X: g.X, O: g.O, tx: g.tx, to: g.to } : boardy(g) ? { g: g.g, w: g.w, m: g.m, end: g.end, round: g.round, X: g.X, O: g.O, D: g.D } : { g: 'ttt', b: g.b, turn: g.turn, first: g.first, X: g.X, O: g.O, D: g.D, seq: g.seq };
 const adopt = g => {
   if (!valid(g)) return;
   g = clean(g);
+  if (g.g === 'ludo') { if (side !== 'X') { game = g; keep(); draw(); } return; }
   if (!game || game.g !== g.g) { if (game && side === 'X') return; game = g; }
   else if (g.g === 'ttt') { if (g.seq <= game.seq) return; game = g; last = -1; }
   else if (boardy(g) && g.round === game.round) game = { ...game, m: g.m.startsWith(game.m) ? g.m : game.m, end: g.end && (side === 'O' || !game.end) ? g.end : game.end };
@@ -224,10 +309,11 @@ const signal = m => { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ ..
 const stuck = () => { if (!live()) { ui.fault = 'Couldn’t connect you two'; ui.help = 'Try another Wi-Fi or mobile data, then refresh.'; paint(); } };
 // the audience: player X sends the game to each watcher over their own link
 const crowd = new Map(); let shown = '';
+const tag = id => isLudo() && seatAt(id) >= 0 ? game.seats[seatAt(id)].name : undefined;
 const fans = () => [...crowd.values()].filter(f => f.dc && f.dc.readyState === 'open');
 const toCrowd = m => { const s = JSON.stringify(m); for (const f of fans()) try { f.dc.send(s); } catch {} };
 const scene = () => ({ t: 'show', game, last, n: { X: game.g === 'sudoku' ? filled() : 0, O: pal }, up: live(), c: fans().length });
-const cast = () => { if (side !== 'X' || !game || !crowd.size) return; const m = scene(), s = JSON.stringify(m); if (s !== shown) { shown = s; toCrowd(m); } };
+const cast = () => { if (side !== 'X' || !game) return; if (isLudo()) return castLudo(); if (!crowd.size) return; const m = scene(), s = JSON.stringify(m); if (s !== shown) { shown = s; toCrowd(m); } };
 const headcount = () => { ui.crowd = fans().length; send({ t: 'crowd', n: ui.crowd }); cast(); paint(); };
 const dropFan = w => { const f = crowd.get(w); if (!f) return; crowd.delete(w); f.pc.onconnectionstatechange = f.pc.onicecandidate = f.dc.onclose = null; f.pc.close(); headcount(); };
 const seatFan = async (w, ice, n = 0) => {
@@ -243,7 +329,8 @@ const seatFan = async (w, ice, n = 0) => {
   f.dc.onmessage = e => {
     let m; try { m = JSON.parse(e.data); } catch { return; }
     if (m.t === 'ping') f.dc.send('{"t":"pong"}');
-    else if (m.t === 'chat' && line1(m.x) && Date.now() - f.at > 700) { f.at = Date.now(); const c = { t: 'chat', x: line1(m.x), by: 'a' }; hearChat(c.x, 'a'); send(c); for (const o of fans()) if (o !== f) o.dc.send(JSON.stringify(c)); }
+    else if (m.t === 'hi' || m.t === 'act') { if (m.t === 'hi') f.name = nameOk(m.n); ludoHear(f, m); }
+    else if (m.t === 'chat' && line1(m.x) && Date.now() - f.at > 700) { f.at = Date.now(); const c = { t: 'chat', x: line1(m.x), by: 'a', n: tag(f.id) }; hearChat(c.x, 'a', c.n); send(c); for (const o of fans()) if (o !== f) o.dc.send(JSON.stringify(c)); }
   };
   try { await f.pc.setLocalDescription(); tellFan({ t: 'offer', d: f.pc.localDescription }); } catch { if (n < 3 && crowd.get(w) === f) setTimeout(() => seatFan(w, ice, n + 1), 400); }
 };
@@ -257,6 +344,12 @@ const won = () => !game ? '' : boardy(game) ? result() : game.g === 'sudoku' ? c
 const see = async m => {
   if (m.game && m.game.g === 'chess' && !(await rules)) return leave(NOCHESS);
   if (!valid(m.game)) return;
+  if (m.game.g === 'ludo') {
+    const k = isLudo() ? game.rank.length : 9;
+    game = clean(m.game); ui.me = Number.isInteger(m.you) && m.you < game.seats.length ? m.you : -1; ui.crowd = count(m.c) ? m.c : 1;
+    if (game.rank.length > k) party();
+    return draw();
+  }
   const fresh = !game, before = won();
   game = clean(m.game); last = Number.isInteger(m.last) ? m.last : -1;
   ui.show = { up: !!m.up, n: { X: +(m.n || {}).X || 0, O: +(m.n || {}).O || 0 } }; ui.crowd = count(m.c) ? m.c : 1;
@@ -264,9 +357,9 @@ const see = async m => {
   draw();
 };
 const watch = c => {
-  c.onopen = () => { clearTimeout(timer); heard = Date.now(); draw(); };
+  c.onopen = () => { clearTimeout(timer); heard = Date.now(); hi(); draw(); };
   c.onclose = draw;
-  c.onmessage = e => { heard = Date.now(); let m; try { m = JSON.parse(e.data); } catch { return; } inbox = inbox.then(() => m.t === 'chat' ? hearChat(m.x, ['X', 'O'].includes(m.by) ? m.by : 'a') : m.t === 'show' ? see(m) : null).catch(() => {}); };
+  c.onmessage = e => { heard = Date.now(); let m; try { m = JSON.parse(e.data); } catch { return; } inbox = inbox.then(() => m.t === 'chat' ? hearChat(m.x, ['X', 'O'].includes(m.by) ? m.by : 'a', m.n) : m.t === 'show' ? see(m) : null).catch(() => {}); };
 };
 const reset = s => { side = s; game = mine = null; chat = []; met = false; ui.screen = 'play'; ui.crowd = 0; ui.show = { n: {}, up: false }; paint(); };
 const takeSeat = () => { reset('O'); drop(); if (ws) ws.close(); };
@@ -276,7 +369,7 @@ const wire = c => {
   c.onopen = () => {
     clearTimeout(timer); met = true; heard = Date.now(); ui.screen = 'play';
     if (game) { if (game.g === 'sudoku' && !mine.t0) mine.t0 = Date.now(); send({ t: 'sync', game }); if (game.g === 'sudoku') send({ t: 'prog', n: filled(), round: game.round }); keep(); }
-    if (side === 'X') headcount();
+    if (side === 'X') { link2.id = link2.name = ''; headcount(); } else hi();
     draw();
   };
   c.onclose = draw;
@@ -287,7 +380,9 @@ const wire = c => {
     inbox = inbox.then(async () => { if (m.t === 'sync' && m.game && m.game.g === 'chess' && !(await rules)) return leave(NOCHESS); take(m); }).catch(() => {});
   };
   const take = m => {
-    if (m.t === 'chat') { hearChat(m.x, side === 'O' && m.by === 'a' ? 'a' : ''); if (side === 'X') toCrowd({ t: 'chat', x: line1(m.x), by: 'O' }); }
+    if (m.t === 'hi' || m.t === 'act') { if (side === 'X') { if (m.t === 'hi') link2.name = nameOk(m.n); ludoHear(link2, m); } }
+    else if (m.t === 'show') { if (side === 'O') return see(m); }
+    else if (m.t === 'chat') { const n = side === 'X' ? tag(link2.id) : m.n; hearChat(m.x, side === 'O' && m.by === 'a' ? 'a' : '', n); if (side === 'X') toCrowd({ t: 'chat', x: line1(m.x), by: 'O', n }); }
     else if (m.t === 'crowd') { if (side === 'O' && count(m.n)) { ui.crowd = m.n; paint(); } }
     else if (m.t === 'sync') adopt(m.game);
     else if (!game) return;
@@ -353,12 +448,13 @@ const enter = async (code, start) => {
   if (((start || (old && old.game) || {}).g) === 'chess' && !(await rules)) return leave(NOCHESS);
   if (start) game = start;
   else if (old && valid(old.game)) { game = { g: 'ttt', ...old.game }; mine = old.mine || null; }
-  chat = !start && old && Array.isArray(old.chat) ? old.chat.filter(c => c && line1(c.x)).map(c => ({ me: !!c.me, x: line1(c.x), by: c.by === 'a' ? 'a' : '' })).slice(-200) : [];
+  chat = !start && old && Array.isArray(old.chat) ? old.chat.filter(c => c && line1(c.x)).map(c => ({ me: !!c.me, x: line1(c.x), by: c.by === 'a' ? 'a' : '', n: nameOk(c.n) })).slice(-200) : [];
+  if (isLudo() && side === 'X') { if (start || !mine || !Array.isArray(mine.ids) || mine.ids.length !== game.seats.length) mine = { ids: ['host', ...Array.from({ length: game.seats.length - 1 }, () => 'gone')] }; ui.me = 0; }
   if (game && game.g === 'sudoku') seat();
-  met = !start && !!game && (game.g === 'sudoku' ? !!mine.t0 : boardy(game) ? !!game.m || game.round > 1 : game.seq > 0);
+  met = !start && !!game && (game.g === 'ludo' ? true : game.g === 'sudoku' ? !!mine.t0 : boardy(game) ? !!game.m || game.round > 1 : game.seq > 0);
   if (game) keep();
   if (location.hash !== '#' + room) history.replaceState(null, '', '/play#' + room);
-  show(met || side !== 'X' ? 'play' : 'wait'); dial();
+  show(met || side !== 'X' || isLudo() ? 'play' : 'wait'); dial();
 };
 const host = g => { const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', r = crypto.getRandomValues(new Uint8Array(5)); enter([...r].map(x => A[x % 32]).join(''), g); };
 const solo = lv => {
@@ -380,9 +476,9 @@ const pts = Array.from({ length: 12 }, (_, i) => { const a = i * Math.PI / 6 - M
 const ring = { fill: 'none', stroke: '#ffdccf', strokeWidth: 6 };
 const Mark = ({ s }) => s === 'X' ? h('svg', { viewBox: '0 0 100 100', role: 'img', 'aria-label': 'Star' }, h('polygon', { points: pts, fill: '#ffdc9a' }), h('circle', { cx: 50, cy: 50, r: 12, fill: '#fff' }))
   : h('svg', { viewBox: '0 0 100 100', role: 'img', 'aria-label': 'Planet' }, h('g', { transform: 'rotate(-18 50 50)' }, h('path', { d: 'M6 50a44 12 0 0 1 88 0', ...ring }), h('circle', { cx: 50, cy: 50, r: 28, fill: '#ff6f52' }), h('path', { d: 'M24 42q26-9 52 0v9q-26-9-52 0z', fill: '#ffb59c' }), h('path', { d: 'M6 50a44 12 0 0 0 88 0', ...ring })));
-const Level = ({ value, onChange }) => h(Select.Root, { items: LEVELS, value, onValueChange: onChange },
-  h(Select.Trigger, { className: 'sel', 'aria-label': 'Difficulty' }, h(Select.Value), h(Select.Icon, { className: 'chev' }, h('svg', { width: 12, height: 8, viewBox: '0 0 12 8', 'aria-hidden': true }, h('path', { d: 'M1 1.5l5 5 5-5', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round' })))),
-  h(Select.Portal, null, h(Select.Positioner, { className: 'pos', sideOffset: 6, alignItemWithTrigger: false }, h(Select.Popup, { className: 'pop' }, LEVELS.map(l => h(Select.Item, { key: l.value, value: l.value, className: 'opt' }, h(Select.ItemText, null, l.label), h(Select.ItemIndicator, null, '✓')))))));
+const Level = ({ value, onChange, items = LEVELS, label = 'Difficulty' }) => h(Select.Root, { items, value, onValueChange: onChange },
+  h(Select.Trigger, { className: 'sel', 'aria-label': label }, h(Select.Value), h(Select.Icon, { className: 'chev' }, h('svg', { width: 12, height: 8, viewBox: '0 0 12 8', 'aria-hidden': true }, h('path', { d: 'M1 1.5l5 5 5-5', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round' })))),
+  h(Select.Portal, null, h(Select.Positioner, { className: 'pos', sideOffset: 6, alignItemWithTrigger: false }, h(Select.Popup, { className: 'pop' }, items.map(l => h(Select.Item, { key: l.value, value: l.value, className: 'opt' }, h(Select.ItemText, null, l.label), h(Select.ItemIndicator, null, '✓')))))));
 
 const Home = () => {
   const [code, setCode] = React.useState(''), [lv, setLv] = React.useState('easy'), [tab, setTab] = React.useState(load('play:tab') || 'ttt'), saved = load('sudoku:solo');
@@ -394,6 +490,7 @@ const Home = () => {
       h(Tabs.Panel, { value: 'chess', className: 'panel' }, h('p', null, 'Full rules, no clock. You start with white, then swap colours each game.'), h(Button, { className: 'btn', onClick: async () => { if (await rules) host(newBoard('chess')); else { ui.oops = NOCHESS; paint(); } } }, 'Play with a friend')),
       h(Tabs.Panel, { value: 'checkers', className: 'panel' }, h('p', null, 'Jump over pieces to take them. If you can jump, you have to. Reach the far side to get a king.'), h(Button, { className: 'btn', onClick: () => host(newBoard('checkers')) }, 'Play with a friend')),
       h(Tabs.Panel, { value: 'reversi', className: 'panel' }, h('p', null, 'Trap your friend’s discs between yours to flip them. Most discs at the end wins.'), h(Button, { className: 'btn', onClick: () => host(newBoard('reversi')) }, 'Play with a friend')),
+      h(Tabs.Panel, { value: 'ludo', className: 'panel' }, h('p', null, 'For 2 to 10 players. The board grows an arm for each person, and computer players can fill in.'), h(Button, { className: 'btn', onClick: () => host(newLudo(nameOk(load('play:name')) || 'Player 1')) }, 'Open a room')),
       h(Tabs.Panel, { value: 'sudoku', className: 'panel' }, h('p', null, 'You both get the same puzzle. First to finish wins. Or solve one on your own.'),
         h(Level, { value: lv, onChange: setLv }),
         h(Button, { className: 'btn', onClick: () => host(newSudoku(lv)) }, 'Race a friend'),
@@ -403,6 +500,11 @@ const Home = () => {
       h('div', { className: 'row' }, h(OTPField.Root, { id: 'code', className: 'otp', length: 5, validationType: 'alphanumeric', normalizeValue: v => v.toUpperCase(), value: code, onValueChange: v => setCode(v), onValueComplete: v => join(v) },
         [0, 1, 2, 3, 4].map(i => h(OTPField.Input, { key: i, className: 'slot', autoCapitalize: 'characters', 'aria-label': i ? 'Character ' + (i + 1) + ' of 5' : undefined }))), h(Button, { type: 'submit', className: 'btn alt' }, 'Join'))),
     ui.oops && h('p', { role: 'alert', className: 'bad' }, ui.oops));
+};
+const Share = ({ text }) => {
+  const [copied, setCopied] = React.useState('');
+  return h(React.Fragment, null, navigator.share && h(Button, { className: 'btn', onClick: () => navigator.share({ title: 'Play with me', text, url: link() }).catch(() => {}) }, 'Share link'),
+    h(Button, { className: 'btn alt', onClick: async () => { try { await navigator.clipboard.writeText(link()); setCopied('Copied'); } catch { setCopied(link()); } setTimeout(() => setCopied(''), 3000); } }, copied || 'Copy link'));
 };
 const Wait = () => {
   const [copied, setCopied] = React.useState('');
@@ -468,7 +570,7 @@ const Disc = ({ kind, t, c }) => h('svg', { viewBox: '0 0 40 40', className: 'di
 const Man = x => h(x.kind === 'chess' ? Piece : Disc, x);
 const called = (kind, x) => kind === 'chess' ? (x.color === 'w' ? 'white ' : 'black ') + NAMES[x.type] : kind === 'checkers' ? (x.color === 'w' ? 'red ' : 'white ') + (x.type === 'k' ? 'king' : 'piece') : (x.color === 'w' ? 'dark' : 'light') + ' disc';
 const Tally = ({ c, kind, col, name }) => h('div', { className: 'taken tally' }, h(Disc, { kind, t: 'm', c: col }), c.tally(col), h('small', null, name));
-const GAMES = [['ttt', 'Tic-tac-toe', () => h(Mark, { s: 'X' })], ['chess', 'Chess', () => h(Piece, { t: 'n', c: 'w' })], ['checkers', 'Checkers', () => h(Disc, { kind: 'checkers', t: 'k', c: 'w' })], ['reversi', 'Reversi', () => h('svg', { viewBox: '0 0 40 40', 'aria-hidden': true }, h('circle', { cx: 15, cy: 16, r: 12, fill: '#fff4ec' }), h('circle', { cx: 25, cy: 25, r: 12, fill: '#0a1f1f', stroke: '#ffdccf', strokeWidth: 1.5 }))], ['sudoku', 'Sudoku', () => h('svg', { viewBox: '0 0 40 40', 'aria-hidden': true }, h('path', { d: 'M5 5h30v30H5zM15 5v30M25 5v30M5 15h30M5 25h30', fill: 'none', stroke: '#7fd6c2', strokeWidth: 2.2 }), h('path', { d: 'M16 16h8v8h-8z', fill: '#ff6f52' }))]];
+const GAMES = [['ttt', 'Tic-tac-toe', () => h(Mark, { s: 'X' })], ['chess', 'Chess', () => h(Piece, { t: 'n', c: 'w' })], ['checkers', 'Checkers', () => h(Disc, { kind: 'checkers', t: 'k', c: 'w' })], ['reversi', 'Reversi', () => h('svg', { viewBox: '0 0 40 40', 'aria-hidden': true }, h('circle', { cx: 15, cy: 16, r: 12, fill: '#fff4ec' }), h('circle', { cx: 25, cy: 25, r: 12, fill: '#0a1f1f', stroke: '#ffdccf', strokeWidth: 1.5 }))], ['ludo', 'Ludo', () => h(Die, { v: 5 })], ['sudoku', 'Sudoku', () => h('svg', { viewBox: '0 0 40 40', 'aria-hidden': true }, h('path', { d: 'M5 5h30v30H5zM15 5v30M25 5v30M5 15h30M5 25h30', fill: 'none', stroke: '#7fd6c2', strokeWidth: 2.2 }), h('path', { d: 'M16 16h8v8h-8z', fill: '#ff6f52' }))]];
 const Taken = ({ c, col }) => { const left = { p: 8, n: 2, b: 2, r: 2, q: 1 }; c.board().flat().forEach(x => { if (x && x.color === col && x.type !== 'k') left[x.type]--; }); return h('div', { className: 'taken' }, ['q', 'r', 'b', 'n', 'p'].flatMap(t => Array.from({ length: Math.max(0, left[t]) }, (_, i) => h(Piece, { key: t + i, t, c: col })))); };
 const ChessGame = () => {
   const [at, setAt] = React.useState(''), [spot, setSpot] = React.useState(''), [promo, setPromo] = React.useState(''), grid = React.useRef(null);
@@ -508,12 +610,87 @@ const SudokuShow = () => { // the audience sees the puzzle and the race, never a
     h('p', { id: 'say', 'aria-live': 'polite' }, ui.fault || (w ? wins(w) + ' in ' + clock(game[w === 'X' ? 'tx' : 'to']) : linked() ? 'The race is on' : waiting())),
     h('div', { id: 'grid', role: 'img', 'aria-label': 'The puzzle they are solving' }, [...game.puz].map((c, i) => h('span', { key: i, className: 'sq given' + (i % 9 === 2 || i % 9 === 5 ? ' r3' : '') + ([2, 5].includes(Math.floor(i / 9)) ? ' b3' : '') }, c === '.' ? '' : c))));
 };
-const Play = () => h(React.Fragment, null, h(Stage), game && mode === 'room' && (side === 'W' || ui.crowd > 0) && h('div', { className: 'foot' },
+const HUES = ['#ff5b4d', '#3fbf6b', '#ffc93c', '#4b93ff', '#b874ff', '#ff9430', '#ff86c8', '#2fd0d0', '#bd8a5e', '#dfe7ec'];
+const PIPS = [[], [4], [0, 8], [0, 4, 8], [0, 2, 6, 8], [0, 2, 4, 6, 8], [0, 2, 3, 5, 6, 8]];
+const Die = ({ v, hue = '#fff4ec' }) => h('svg', { viewBox: '0 0 40 40', className: 'die', 'aria-hidden': true }, h('rect', { x: 3, y: 3, width: 34, height: 34, rx: 8, fill: hue }), PIPS[v].map(i => h('circle', { key: i, cx: 11 + i % 3 * 9, cy: 11 + Math.floor(i / 3) * 9, r: 3.4, fill: '#2a0f09' })));
+// board geometry: arm a points outwards, turned so my own arm is at the bottom
+const plan = (n, mineArm) => {
+  const { L, P } = dims(n), rho = 1.5 / Math.tan(Math.PI / n), top = Math.hypot(rho + L, 1.5) + .2, sn = Math.sin(Math.PI / n);
+  const d = n === 4 ? 6.1 : (top + 1.6) / (1 + sn), yard = n === 4 ? 2.3 : Math.min(2.3, top - d), R = n === 4 ? 7.65 : top;
+  const ang = a => Math.PI + (a - mineArm) * 2 * Math.PI / n;
+  const at = (a, side, out) => { const t = ang(a), sx = Math.sin(t), cx = Math.cos(t); return [sx * out + cx * side, -cx * out + sx * side]; };
+  const lane = c => { const a = Math.floor(c / P), i = c % P; return i < L ? at(a, -1, rho + i + .5) : i === L ? at(a, 0, rho + L - .5) : at(a, 1, rho + 2 * L - i + .5); };
+  const nest = a => at(a + .5, 0, d);
+  return { L, P, R, rho, yard, ang, at, lane, nest, home: (a, k) => at(a, 0, rho + L - 1.5 - k) };
+};
+const spotOf = (g, pl, x, j, v) => {
+  const { T, H } = dims(g.n);
+  if (v < 0) { const [cx, cy] = pl.nest(x.arm), k = x.pos.length, t = j * 2 * Math.PI / k + Math.PI / 4, o = k > 1 ? pl.yard * .48 : 0; return [cx + Math.cos(t) * o, cy + Math.sin(t) * o]; }
+  if (v < T) return pl.lane(cellOf(g.n, x.arm, v));
+  return v < H ? pl.home(x.arm, v - T) : pl.at(x.arm, (j - (x.pos.length - 1) / 2) * Math.min(.5, 2 / x.pos.length), pl.rho * .62);
+};
+const LudoBoard = React.memo(({ n, arm, seats }) => {
+  const pl = plan(n, arm), { L, P, R } = pl, hue = a => { const i = seats.split(',').indexOf(String(a)); return i < 0 ? '#2a5b57' : HUES[i]; };
+  const sq = (k, [x, y], a, fill, star) => h('g', { key: k, transform: 'translate(' + x.toFixed(3) + ' ' + y.toFixed(3) + ') rotate(' + (pl.ang(a) * 180 / Math.PI).toFixed(2) + ')' }, h('rect', { x: -.47, y: -.47, width: .94, height: .94, rx: .12, fill }), star && h('path', { d: 'M0-.3l.09.2.21.02-.16.14.05.21-.19-.11-.19.11.05-.21-.16-.14.21-.02z', fill: '#1f625c' }));
+  return h('svg', { viewBox: [-R, -R, 2 * R, 2 * R].join(' '), 'aria-hidden': true }, Array.from({ length: n }, (_, a) => h('g', { key: a },
+    h('circle', { cx: pl.nest(a)[0], cy: pl.nest(a)[1], r: pl.yard, fill: hue(a), opacity: .9 }), h('circle', { cx: pl.nest(a)[0], cy: pl.nest(a)[1], r: pl.yard * .84, fill: '#06302f' }),
+    Array.from({ length: P }, (_, i) => sq(i, pl.lane(a * P + i), a, i === L + 2 ? hue(a) : '#ffdccf', i === L - 3)),
+    Array.from({ length: L - 1 }, (_, k) => sq('h' + k, pl.home(a, k), a, hue(a))),
+    h('path', { d: 'M0 0L' + pl.at(a, -1.45, pl.rho).join(' ') + 'L' + pl.at(a, 1.45, pl.rho).join(' ') + 'z', fill: hue(a), stroke: '#031b1b', strokeWidth: .06 }))));
+});
+const Ludo = () => {
+  const g = game, me = ui.me, H = dims(g.n).H, pl = plan(g.n, me >= 0 ? g.seats[me].arm : 0), steps = React.useRef(null), [, tick] = React.useState(0);
+  // walk each piece square by square towards where it really is
+  const want = g.seats.map(x => x.pos);
+  if (!steps.current || steps.current.length !== want.length || steps.current.some((x, i) => x.length !== want[i].length)) steps.current = want.map(x => [...x]);
+  const moving = want.some((x, i) => x.some((v, j) => v !== steps.current[i][j]));
+  React.useEffect(() => {
+    if (!moving) return;
+    const t = setTimeout(() => {
+      const walking = want.some((x, i) => x.some((v, j) => v > steps.current[i][j]));
+      steps.current = steps.current.map((x, i) => x.map((v, j) => { const w = want[i][j]; return v === w ? v : w > v ? (w - v > 6 ? w : v + 1) : walking ? v : w; })); tick(k => k + 1);
+    }, STEP);
+    return () => clearTimeout(t);
+  });
+  const up = side === 'X' || live(), t = g.seats[g.turn], my = up && g.st === 'play' && me === g.turn, can = my && !moving ? ludoMoves(g) : [], none = g.roll && !ludoMoves(g).length;
+  const say = ui.fault || (!up ? 'Waiting for the host' : g.st === 'done' ? (g.rank[0] === me ? 'You win!' : g.seats[g.rank[0]].name + ' wins!') : g.roll && g.six > 2 ? 'Three sixes. ' + (my ? 'You lose your turn' : t.name + ' loses the turn') : my ? (!g.roll ? 'Your turn. Roll!' : none ? 'No move with a ' + g.roll : can.length > 1 ? 'Pick a piece to move' : 'You rolled a ' + g.roll) : !g.roll ? t.name + ' is rolling' : t.name + ' rolled a ' + g.roll);
+  const piles = {}, pieces = g.seats.flatMap((x, i) => x.pos.map((_, j) => { const v = steps.current[i][j], [a, b] = spotOf(g, pl, x, j, v), k = a.toFixed(1) + ',' + b.toFixed(1), o = { i, j, v, a, b, k, z: (piles[k] = (piles[k] || 0) + 1) - 1 }; return o; }));
+  const pct = v => (50 + v / pl.R * 50).toFixed(3) + '%', size = 100 / (2 * pl.R);
+  return h('section', { className: 'ludo' }, h('p', { id: 'say', 'aria-live': 'polite' }, say),
+    h('div', { id: 'ludo' }, h(LudoBoard, { n: g.n, arm: me >= 0 ? g.seats[me].arm : 0, seats: g.seats.map(x => x.arm).join() }),
+      pieces.map(o => {
+        const pile = piles[o.k], ok = o.i === me && can.includes(o.j), w = size * (pile > 1 ? .62 : .86), r = pile > 1 ? .24 : 0, an = o.z * 2 * Math.PI / pile;
+        const style = { left: pct(o.a + Math.cos(an) * r), top: pct(o.b + Math.sin(an) * r), width: w + '%', background: HUES[o.i], zIndex: ok ? 3 : 1 };
+        return ok ? h(Button, { key: o.i + '-' + o.j, className: 'pawn go', style, 'aria-label': 'Move piece ' + (o.j + 1) + (o.v < 0 ? ' out' : ', ' + (H - o.v) + ' steps from home'), onClick: () => act('go', o.j) }) : h('span', { key: o.i + '-' + o.j, className: 'pawn', style });
+      })),
+    g.st === 'done' ? h('div', { className: 'done' }, h('ol', { className: 'podium' }, g.rank.map(i => h('li', { key: i }, h('i', { style: { background: HUES[i] } }), g.seats[i].name + (i === me ? ' (you)' : '')))), side === 'X' ? h(Button, { className: 'btn', onClick: ludoLobby }, 'Play again') : h('p', { className: 'small' }, 'The host can start another game.'))
+      : h('div', { className: 'roll' }, h(Button, { className: 'dice' + (my && !g.roll ? ' on' : ''), disabled: !my || !!g.roll, focusableWhenDisabled: true, 'aria-label': my && !g.roll ? 'Roll the dice' : 'Dice showing ' + (g.die || 'nothing yet'), onClick: () => act('roll') }, h('span', { key: g.die + '-' + (g.roll ? g.seq : 'x'), className: g.roll ? 'spin' : '' }, h(Die, { v: g.die || 1, hue: my && !g.roll ? '#fff4ec' : HUES[g.turn] })), my && !g.roll && 'Roll'), h('p', { role: 'status' }, g.note || (me < 0 ? 'You’re watching' : g.need < g.seats[0].pos.length ? 'First to get ' + (g.need === 1 ? 'a piece' : g.need) + ' home wins' : ''))),
+    h('ul', { className: 'folk' + (g.seats.length > 4 ? ' many' : '') }, g.seats.map((x, i) => h('li', { key: i, className: (g.st === 'play' && i === g.turn ? 'on' : '') + (x.on ? '' : ' off') }, h('i', { style: { background: HUES[i] } }), h('span', null, x.name + (i === me ? ' (you)' : '')), h('b', null, g.rank.includes(i) ? ['1st', '2nd', '3rd'][g.rank.indexOf(i)] : x.pos.filter(v => v === H).length + '/' + g.need)))));
+};
+const PACE = [{ value: 0, label: 'Automatic length' }, { value: 4, label: 'Classic, 4 pieces each' }, { value: 2, label: 'Quick, 2 pieces each' }, { value: 1, label: 'Blitz, 1 piece each' }];
+const Lobby = () => {
+  const g = game, me = ui.me, [name, setName] = React.useState(load('play:name') || ''), boss = side === 'X', up = boss || live(), ready = g.seats.filter(x => x.on).length;
+  const commit = () => { const v = nameOk(name); if (v) { save('play:name', v); act('name', v); } };
+  return h('section', null, h('div', { className: 'info' }, h('h1', null, 'Ludo room'), h('span', null, g.seats.length + ' of ' + SEATS)), h('p', { className: 'code' }, room),
+    me >= 0 ? h(Form, { className: 'row', onSubmit: e => { e.preventDefault(); commit(); document.activeElement.blur(); } }, h(Input, { className: 'inp', 'aria-label': 'Your name', placeholder: 'Your name', maxLength: 14, autoComplete: 'nickname', enterKeyHint: 'done', value: name, onValueChange: v => setName(v), onBlur: commit }), h(Button, { type: 'submit', className: 'btn alt' }, 'Save'))
+      : h('p', null, up ? 'The room is full, so you’ll be watching.' : 'Connecting'),
+    h('ul', { className: 'folk' + (g.seats.length > 4 ? ' many' : '') }, g.seats.map((x, i) => h('li', { key: i, className: x.on ? '' : 'off' }, h('i', { style: { background: HUES[i] } }), h('span', null, x.name + (i === me ? ' (you)' : '')), boss && i > 0 && h(Button, { className: 'rid', 'aria-label': 'Remove ' + x.name, onClick: () => unsit(i) }, '×')))),
+    boss ? h(React.Fragment, null, h(Level, { value: g.pk, onChange: v => setLudo({ ...game, pk: v }), items: PACE, label: 'Game length' }),
+      h(Button, { className: 'btn', disabled: ready < 2, focusableWhenDisabled: true, onClick: beginLudo }, ready < 2 ? 'Waiting for players' : 'Start with ' + ready + ' players'),
+      h('div', { className: 'tools two' }, h(Button, { className: 'btn alt', disabled: g.seats.length >= SEATS, focusableWhenDisabled: true, onClick: () => sit('bot-' + crypto.randomUUID(), 'Robo ' + (['Asha', 'Bolt', 'Chip', 'Dot', 'Echo', 'Fizz', 'Gizmo', 'Hex', 'Iris'].find(x => !game.seats.some(y => y.name === 'Robo ' + x)) || 'X'), true) }, 'Add computer'), h(Share, { text: 'Play Ludo with us' })),
+      h('p', { className: 'small' }, 'Keep this page open. The game runs on your phone.')) : h('p', { id: 'say', 'aria-live': 'polite' }, ui.fault || (up ? 'Waiting for the host to start' : 'Waiting for the host')),
+    ui.off && h('p', { role: 'status' }, ui.off));
+};
+const LudoRoom = () => { // keep the screen awake while playing
+  React.useEffect(() => { let l; const on = () => { if (!document.hidden && navigator.wakeLock) navigator.wakeLock.request('screen').then(x => { l = x; }, () => {}); }; on(); document.addEventListener('visibilitychange', on); return () => { document.removeEventListener('visibilitychange', on); if (l) l.release().catch(() => {}); }; }, []);
+  return h(game.st === 'lobby' ? Lobby : Ludo, { key: game.round });
+};
+const Play = () => h(React.Fragment, null, h(Stage), game && !isLudo() && mode === 'room' && (side === 'W' || ui.crowd > 0) && h('div', { className: 'foot' },
   side === 'W' && live() && !ui.show.up && h(Button, { className: 'btn alt', onClick: takeSeat }, 'Take the empty seat'),
   h('p', { className: 'small', role: 'status' }, side === 'W' ? 'You’re in the audience' + (ui.crowd > 1 ? ' with ' + (ui.crowd - 1) + (ui.crowd > 2 ? ' others' : ' other') : '') : ui.crowd + ' watching')));
-const Stage = () => !game ? h('section', null, h('p', { id: 'say', 'aria-live': 'polite' }, ui.fault || 'Connecting'), ui.help && h('p', { className: 'small' }, ui.help)) : h(game.g === 'sudoku' ? (side === 'W' ? SudokuShow : Sudoku) : boardy(game) ? ChessGame : Ttt, { key: side + (game.puz || game.g + (game.round || '')) });
+const Stage = () => !game ? h('section', null, h('p', { id: 'say', 'aria-live': 'polite' }, ui.fault || 'Connecting'), ui.help && h('p', { className: 'small' }, ui.help)) : h(isLudo() ? LudoRoom : game.g === 'sudoku' ? (side === 'W' ? SudokuShow : Sudoku) : boardy(game) ? ChessGame : Ttt, { key: isLudo() ? 'ludo' : side + (game.puz || game.g + (game.round || '')) });
 const Chat = () => {
-  const [text, setText] = React.useState(''), [room, setRoom] = React.useState({}), view = React.useRef(null), up = live();
+  const [text, setText] = React.useState(''), [room, setRoom] = React.useState({}), view = React.useRef(null), up = reach();
   const open = o => { ui.chat = o; ui.unread = 0; ui.peek = ''; paint(); };
   React.useEffect(() => { const t = setTimeout(() => { if (view.current) view.current.scrollTop = 1e9; }, 30); return () => clearTimeout(t); }, [ui.chat, chat.length, room.maxHeight]);
   React.useEffect(() => { // stay above the phone keyboard
@@ -526,8 +703,8 @@ const Chat = () => {
     h(Dialog.Trigger, { className: 'talk', 'aria-label': ui.unread ? 'Chat, ' + ui.unread + ' new' : 'Chat' }, 'Chat', ui.unread > 0 && h('b', null, ui.unread > 9 ? '9+' : ui.unread)),
     h(Dialog.Portal, null, h(Dialog.Backdrop, { className: 'back thin' }), h(Dialog.Popup, { className: 'sheet', style: room },
       h('div', { className: 'info' }, h(Dialog.Title, null, 'Chat'), h(Dialog.Close, { className: 'btn alt' }, 'Close')),
-      h(ScrollArea.Root, { className: 'area' }, h(ScrollArea.Viewport, { className: 'view', ref: view }, h(ScrollArea.Content, null, h('div', { className: 'msgs', role: 'log', 'aria-label': 'Messages' }, chat.length ? chat.map((c, i) => h('p', { key: i, className: c.me ? 'me' : '' }, c.by ? h('small', null, c.by === 'a' ? 'Audience' : who(c.by)) : h('span', { className: 'sr' }, c.me ? 'You: ' : 'Friend: '), c.x)) : h('small', null, side === 'W' ? 'Say hi to the players.' : 'Say hi to your friend.')))), h(ScrollArea.Scrollbar, { className: 'bar' }, h(ScrollArea.Thumb, { className: 'thumb' }))),
-      h(Form, { className: 'row', onSubmit: e => { e.preventDefault(); if (sendChat(text)) setText(''); } }, h(Input, { className: 'inp', 'aria-label': 'Message', placeholder: up ? 'Message' : side === 'W' ? 'Reconnecting' : 'Your friend is away', maxLength: 300, autoComplete: 'off', enterKeyHint: 'send', value: text, onValueChange: v => setText(v) }), h(Button, { type: 'submit', className: 'btn', disabled: !up || !text.trim(), focusableWhenDisabled: true }, 'Send'))))),
+      h(ScrollArea.Root, { className: 'area' }, h(ScrollArea.Viewport, { className: 'view', ref: view }, h(ScrollArea.Content, null, h('div', { className: 'msgs', role: 'log', 'aria-label': 'Messages' }, chat.length ? chat.map((c, i) => h('p', { key: i, className: c.me ? 'me' : '' }, c.n && !c.me ? h('small', null, c.n) : c.by ? h('small', null, c.by === 'a' ? 'Audience' : who(c.by)) : h('span', { className: 'sr' }, c.me ? 'You: ' : 'Friend: '), c.x)) : h('small', null, isLudo() ? 'Say hi to everyone.' : side === 'W' ? 'Say hi to the players.' : 'Say hi to your friend.')))), h(ScrollArea.Scrollbar, { className: 'bar' }, h(ScrollArea.Thumb, { className: 'thumb' }))),
+      h(Form, { className: 'row', onSubmit: e => { e.preventDefault(); if (sendChat(text)) setText(''); } }, h(Input, { className: 'inp', 'aria-label': 'Message', placeholder: up ? 'Message' : isLudo() ? 'Nobody else is here yet' : side === 'W' ? 'Reconnecting' : 'Your friend is away', maxLength: 300, autoComplete: 'off', enterKeyHint: 'send', value: text, onValueChange: v => setText(v) }), h(Button, { type: 'submit', className: 'btn', disabled: !up || !text.trim(), focusableWhenDisabled: true }, 'Send'))))),
     h('div', { role: 'status', className: 'peek' }, ui.peek && h(Button, { onClick: () => open(true) }, ui.peek)));
 };
 const App = () => {
