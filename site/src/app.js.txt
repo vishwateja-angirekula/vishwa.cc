@@ -2,9 +2,9 @@
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { Button, Dialog, Field, Form, ScrollArea, Select } from 'base-ui';
+import { Button, Dialog, Field, Form, ScrollArea, Select, Slider } from 'base-ui';
 
-const h = React.createElement, { useCallback, useEffect, useMemo, useRef, useState } = React;
+const h = React.createElement, { memo, useCallback, useEffect, useMemo, useRef, useState } = React;
 const hero = document.querySelector('.hero');
 const still = matchMedia('(prefers-reduced-motion:reduce)').matches;
 const SPEEDS = [{ value: 0, label: 'Paused' }, { value: 1, label: '1× speed' }, { value: 10, label: '10× speed' }, { value: 50, label: '50× speed' }];
@@ -140,4 +140,51 @@ function App() {
         h('div', { className: 'low' }, h(Button, { className: 'ctl', 'aria-label': 'Zoom out', onClick: () => uni.zoom(1.7) }, '−'), me && h(Button, { className: 'ctl', onClick: () => go(me.n) }, 'My star'), h(Button, { className: 'ctl', 'aria-label': 'Zoom in', onClick: () => uni.zoom(.6) }, '+'),
           h(SpeedSelect, { value: speed, onChange: v => { setSpeed(v); if (uni) uni.speed(v); } }))))));
 }
+// about me: one long zoom from the universe down to a pixel. The words come from the list in the page.
+const seeded = k => () => (k = k * 16807 % 2147483647) / 2147483647;
+const dot = (i, x, y, r, fill, opacity) => h('circle', { key: i, cx: x.toFixed(1), cy: y.toFixed(1), r: r.toFixed(2), fill, opacity });
+const PALE = '#ffdccf', CORAL = '#ff6f52', SEA = '#7fd6c2', GOLD = '#ffdc9a';
+const spiral = (r, n, size) => Array.from({ length: n }, (_, i) => { const t = Math.pow(r(), .7) * 5.6, d = size * .12 * Math.exp(.36 * t), a = t + (i % 2) * Math.PI + (r() - .5) * .5; return [Math.cos(a) * d, Math.sin(a) * d * .8, r()]; });
+const SCENES = [
+  () => { const r = seeded(91); return [ // galaxies scattered along threads
+    ...Array.from({ length: 170 }, (_, i) => { const a = r() * 6.28, d = 14 + Math.sqrt(r()) * 84, w = Math.sin(a * 3 + d / 17) * 9; return dot(i, Math.cos(a) * d + w, Math.sin(a) * d - w, .5 + r() * 1.1, [PALE, CORAL, SEA, GOLD][Math.floor(r() * 4)], .35 + r() * .6); }),
+    ...[[-46, -38, 20], [52, -30, -35], [38, 48, 15], [-52, 40, -20], [4, -68, 60]].map(([x, y, t], i) => h('g', { key: 'g' + i, transform: 'translate(' + x + ' ' + y + ') rotate(' + t + ')' }, h('ellipse', { rx: 11, ry: 3.6, fill: [CORAL, SEA, GOLD, PALE, CORAL][i], opacity: .5 }), h('ellipse', { rx: 4, ry: 2, fill: '#fff' }))),
+    h('ellipse', { key: 'c', rx: 9, ry: 6.6, fill: GOLD, opacity: .55 }), h('circle', { key: 'cc', r: 2.6, fill: '#fff' })]; },
+  () => { const r = seeded(37); return [h('circle', { key: 'h', r: 30, fill: GOLD, opacity: .16 }), h('circle', { key: 'h2', r: 15, fill: GOLD, opacity: .3 }), ...spiral(r, 520, 82).map(([x, y, v], i) => dot(i, x, y, .6 + v * 1.7, [PALE, GOLD, SEA, CORAL, '#fff'][Math.floor(v * 97) % 5], .45 + v * .5)), h('circle', { key: 'c', r: 6, fill: '#fff' })]; },
+  () => [h('circle', { key: 'air', r: 66, fill: SEA, opacity: .18 }), h('circle', { key: 'sea', r: 60, fill: '#2f8f9c' }), h('clipPath', { key: 'cp', id: 'globe' }, h('circle', { r: 60 })),
+    h('g', { key: 'land', clipPath: 'url(#globe)' }, h('path', { d: 'M-64-22c12-20 34-34 52-28 8 3 4 12-4 16-10 4-8 12-18 16-8 4-4 14-12 18-8 3-22-4-18-22zM6-8C20-16 34-10 40-14c10-8 24-2 26 14 1 14-14 14-20 24-5 10-14 22-22 12-6-8 0-16-8-22C8 8-6 0 6-8zM-34 22c10-4 20 4 18 14-2 12-10 26-16 20-8-8-12-30-2-34zM-10-58c16-6 40-2 48 8 4 6-16 8-24 4-8-3-30-6-24-12z', fill: '#8fcf8a' }), h('path', { d: 'M-60 2q24-10 44-2t46-6M-30 44q30-10 66 0M-8-34q22-8 50 2', fill: 'none', stroke: '#fff', strokeWidth: 5, strokeLinecap: 'round', opacity: .55 }), h('path', { d: 'M20-62a60 60 0 0 1 0 124 60 60 0 0 0 0-124z', fill: '#031b1b', opacity: .4 })),
+    h('circle', { key: 'moon', cx: 80, cy: -52, r: 9, fill: PALE })],
+  () => { const r = seeded(12); return [...Array.from({ length: 46 }, (_, i) => dot(i, r() * 200 - 100, r() * 110 - 100, .5 + r(), '#fff', .4 + r() * .6)), h('circle', { key: 'm', cx: 50, cy: -56, r: 12, fill: GOLD }), h('path', { key: 'far', d: 'M-110 46Q-50 14 10 40t110-8v80h-220z', fill: '#0f4d49' }), h('path', { key: 'hill', d: 'M-110 74Q-20 26 110 66v50h-220z', fill: '#2f8f80' }),
+    h('g', { key: 'me', stroke: CORAL, strokeWidth: 9, strokeLinecap: 'round', strokeLinejoin: 'round', fill: 'none' }, h('path', { d: 'M-7 50l3-22M8 50L4 28', stroke: '#24489a' }), h('path', { d: 'M0 8v18', strokeWidth: 17 }), h('path', { d: 'M8 5l12-9 3-14' }), h('path', { d: 'M-8 5l-7 11 13 2', stroke: '#e25a3f' }), h('circle', { cx: 0, cy: -16, r: 10.5, fill: '#c98a63', stroke: 'none' }), h('path', { d: 'M-11-16c-2-14 22-18 23-3-6 1-10-4-13-4-2 4-6 6-10 7z', fill: '#24120c', stroke: 'none' })), h('rect', { key: 'ph', x: -4, y: 12, width: 6, height: 10, rx: 1.4, fill: PALE })]; },
+  () => [h('path', { key: 'hand', d: 'M-96 110C-84 70-66 52-46 40l4-34c1-9 14-9 14 0v40l54 34c22-6 34-22 40-40 4-10 16-6 13 5C72 76 60 96 40 110z', fill: '#c98a63' }), h('rect', { key: 'body', x: -37, y: -74, width: 74, height: 142, rx: 13, fill: '#120a08' }), h('rect', { key: 'screen', x: -32, y: -68, width: 64, height: 130, rx: 9, fill: '#063b39' }),
+    h('text', { key: 't', x: 0, y: -44, textAnchor: 'middle', fill: PALE, fontSize: 17, fontFamily: 'Rozha One,serif' }, 'विश्व'), h('g', { key: 'hole', transform: 'rotate(-14)' }, h('ellipse', { rx: 27, ry: 7, fill: 'none', stroke: CORAL, strokeWidth: 5 })), h('circle', { key: 'o', r: 12, fill: '#000', stroke: PALE, strokeWidth: 2.4 }), h('g', { key: 'front', transform: 'rotate(-14)' }, h('path', { d: 'M-27 0a27 7 0 0 0 54 0', fill: 'none', stroke: CORAL, strokeWidth: 5 })), h('rect', { key: 'b', x: -23, y: 33, width: 46, height: 13, rx: 4, fill: SEA }), h('path', { key: 'th', d: 'M36 60c-4-22-16-24-18-14-1 8 6 14 8 26z', fill: '#c98a63' })],
+  () => { const r = seeded(5), art = ['0011110', '0110011', '0000011', '0001110', '0001100', '0000000', '0001100']; return Array.from({ length: 81 }, (_, i) => { const x = i % 9, y = Math.floor(i / 9), on = (art[y - 1] || '')[x - 1] === '1'; return h('rect', { key: i, x: x * 23 - 103, y: y * 23 - 103, width: 21.5, height: 21.5, rx: 2, fill: on ? [CORAL, '#ff8f6f', GOLD][Math.floor(r() * 3)] : ['#0b4a47', '#0f4d49', '#0a3f3d', '#125b55'][Math.floor(r() * 4)] }); }); }
+];
+const Scene = memo(({ i }) => h(React.Fragment, null, SCENES[i]()));
+const STEP = 5.5; // each stop is this much bigger than the next
+const sizesList = document.getElementById('sizes');
+const sizes = [...sizesList.children].map(li => ['h3', 'small', 'p'].map(t => li.querySelector(t).textContent));
+const ease = x => x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+const About = () => {
+  const [z, setZ] = useState(3), run = useRef(0), last = sizes.length - 1, near = Math.round(z), [name, size, text] = sizes[near];
+  const go = to => {
+    cancelAnimationFrame(run.current); to = Math.min(last, Math.max(0, to));
+    if (still) return setZ(to);
+    const from = z, start = performance.now(), time = 350 + 750 * Math.min(1, Math.abs(to - from));
+    const tick = now => { const x = Math.min(1, Math.max(0, (now - start) / time)); setZ(x === 1 ? to : from + (to - from) * ease(x)); if (x < 1) run.current = requestAnimationFrame(tick); };
+    run.current = requestAnimationFrame(tick);
+  };
+  useEffect(() => () => cancelAnimationFrame(run.current), []);
+  return h('div', { className: 'scale' },
+    h(Button, { className: 'lens', disabled: near === last, focusableWhenDisabled: true, 'aria-label': near === last ? 'The closest view' : 'Zoom in to ' + sizes[near + 1][0].toLowerCase(), onClick: () => go(near + 1) },
+      SCENES.map((_, i) => { const d = z - i; return Math.abs(d) < 1 && h('svg', { key: i, viewBox: '-100 -100 200 200', 'aria-hidden': true, style: { transform: 'scale(' + Math.pow(STEP, d).toFixed(4) + ')', opacity: Math.min(1, Math.max(0, d > 0 ? 1.15 - d * 1.5 : 1.25 + d * 1.35)).toFixed(3) } }, h(Scene, { i })); })),
+    h('div', { className: 'say', 'aria-live': 'polite' }, h('h3', null, name), h('small', null, size), h('p', null, text)),
+    h('div', { className: 'dial' }, h(Button, { className: 'step', 'aria-label': 'Zoom out', disabled: near === 0, focusableWhenDisabled: true, onClick: () => go(near - 1) }, '−'),
+      h(Slider.Root, { value: z, min: 0, max: last, step: .01, largeStep: 1, onValueChange: (v, e) => { if (e.reason === 'keyboard') return go(v > z ? Math.floor(z + .01) + 1 : Math.ceil(z - .01) - 1); cancelAnimationFrame(run.current); setZ(v); }, onValueCommitted: (v, e) => { if (e.reason !== 'keyboard') go(Math.round(v)); } },
+        h(Slider.Control, { className: 'rail' }, h(Slider.Track, { className: 'line' }, h(Slider.Indicator, { className: 'done' }), h(Slider.Thumb, { className: 'knob', 'aria-label': 'Size', getAriaValueText: () => name + ', ' + size })))),
+      h(Button, { className: 'step', 'aria-label': 'Zoom in', disabled: near === last, focusableWhenDisabled: true, onClick: () => go(near + 1) }, '+')));
+};
+const aboutSlot = document.createElement('div');
+sizesList.replaceWith(aboutSlot);
+createRoot(aboutSlot).render(h(About));
 createRoot(document.getElementById('app')).render(h(App));

@@ -22,7 +22,7 @@ You need Node 22 or newer. You don't need a Cloudflare account.
 
 ## Where things are
 
-- `site/src/index.html`, `app.js.txt` (controls), `universe.js.txt` (3D scene), `worker.js` (server)
+- `site/src/index.html` (the About text is the `#sizes` list), `app.js.txt` (controls), `universe.js.txt` (3D scene), `worker.js` (server)
 - `play/src/play.html` (page and styles), `app.js.txt` (all the games), `worker.js` (rooms)
 
 The `.js.txt` files are ordinary browser JavaScript. The ending tells Wrangler to serve them as they are.
