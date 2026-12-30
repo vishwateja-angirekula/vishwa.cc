@@ -216,11 +216,12 @@ export function start({ host, spec, label, still, pick, lost }) {
     a.needsUpdate = o.needsUpdate = true;
   };
   const colour = s => new THREE.Color(s.col.replace(/ /g, ','));
+  // the rings refill every 400 stars, so the sky stays the same size however many people come
   const orbit = n => {
     let k = (n * 69621 + 5) % 2147483647;
     const r = () => (k = k * 16807 % 2147483647) / 2147483647;
     r(); r(); r();
-    const a = 3.3 + 0.52 * Math.sqrt(n) + r() * 0.5;
+    const a = 3.3 + 0.52 * Math.sqrt((n - 1) % 400 + 1) + r() * 0.5;
     return { a, e: r() * 0.22, inc: (r() - 0.5) * 0.9, node: r() * 6.2832, w: r() * 6.2832, m: n * 2.39996, rate: 0.42 * Math.pow(a, -1.5) };
   };
   const locate = (s, time) => {

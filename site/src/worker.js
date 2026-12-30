@@ -26,6 +26,15 @@ export default { async fetch(request, env) {
         env.DB.prepare('SELECT MAX(n) AS m FROM planets').first(), counts()]);
       return json({ total: max.m || 0, planets: list.results, counts: c });
     }
+    // find stars by visitor number, or by the start of a name (both use an index, so it stays quick with any number of stars)
+    if (path === '/api/stars' && request.method === 'GET') {
+      const q = (url.searchParams.get('q') || '').normalize('NFC').replace(/\s+/g, ' ').trim().slice(0, 20);
+      if (!q) return json({ stars: [] });
+      const [byNumber, byName] = await Promise.all([
+        /^\d{1,9}$/.test(q) ? env.DB.prepare('SELECT n, name FROM planets WHERE n = ?').bind(Number(q)).first() : null,
+        env.DB.prepare('SELECT n, name FROM planets WHERE name IS NOT NULL AND name COLLATE NOCASE >= ? AND name COLLATE NOCASE < ? ORDER BY name COLLATE NOCASE LIMIT 30').bind(q, q + '\u{10FFFF}').all()]);
+      return json({ stars: [...(byNumber ? [byNumber] : []), ...byName.results.filter(r => !byNumber || r.n !== byNumber.n)] });
+    }
     if (!post) return json({ error: 'Not found' }, 404);
     if (request.headers.get('origin') !== url.origin) return json({ error: 'Forbidden' }, 403);
     let body;

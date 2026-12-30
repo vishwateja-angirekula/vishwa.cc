@@ -15,7 +15,7 @@ A personal site with a black hole, a star for every visitor, and games to play w
 You need Node 22 or newer. You don't need a Cloudflare account.
 
     npm install
-    npm run setup      # creates a local visitor database, once
+    npm run setup      # creates a local visitor database, once (run it again after site/schema.sql changes)
     npm run dev        # open the address it prints
 
 `npm run dev:play` runs only the games. `npm test` checks the rules. Local visitors and rooms never touch the live site.

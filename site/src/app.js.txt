@@ -27,6 +27,7 @@ const spec = n => cache[n] || (cache[n] = (() => {
   return { p: 4 + Math.floor(r() * 5), inner: .28 + r() * .27, rot: r() * 6.28, size: 9 + r() * 8, col: 'hsl(' + Math.round([168, 12, 345, 42, 200][Math.floor(r() * 5)] + r() * 20 - 10) + ' ' + Math.round(72 + r() * 25) + '% ' + Math.round(68 + r() * 14) + '%)', moon: r() < .4, ph: r() * 6.28 };
 })());
 const label = r => r.name || (r.mine ? 'Your star' : ''); // unnamed visitors get a star but no label
+const title = r => r.name ? r.name + ', visitor ' + r.n.toLocaleString() : 'Visitor ' + r.n.toLocaleString();
 const StarIcon = ({ n }) => {
   const s = spec(n), pts = Array.from({ length: s.p * 2 }, (_, i) => { const t = s.rot + i * Math.PI / s.p, q = i % 2 ? 38 * s.inner : 38; return (Math.cos(t) * q).toFixed(1) + ',' + (Math.sin(t) * q).toFixed(1); }).join(' ');
   return h('svg', { width: 30, height: 30, viewBox: '-50 -50 100 100', 'aria-hidden': true }, h('circle', { r: 47, fill: s.col, opacity: .16 }), h('polygon', { points: pts, fill: s.col }));
@@ -42,12 +43,33 @@ function SpeedSelect({ value, onChange }) {
       h(Select.Popup, { className: 'pop' }, SPEEDS.map(s => h(Select.Item, { key: s.value, value: s.value, className: 'opt' }, h(Select.ItemText, null, s.label), h(Select.ItemIndicator, { className: 'tick' }, '✓')))))));
 }
 
-function StarList({ list, me, onPick }) {
+function StarList({ list, me, onPick, numbers }) {
   if (!list.length) return null;
   return h(ScrollArea.Root, { className: 'area' },
     h(ScrollArea.Viewport, { className: 'view', 'aria-label': 'Visitor stars' }, h(ScrollArea.Content, null, h('ul', { id: 'sky' }, list.map(r =>
-      h('li', { key: r.n }, h(Button, { className: 'star' + (me && r.n === me.n ? ' me' : ''), disabled: !onPick, onClick: () => onPick(r.n) }, h(StarIcon, { n: r.n }), h('span', null, label(r) + (r.name && me && r.n === me.n ? ' (you)' : '')))))))),
+      h('li', { key: r.n }, h(Button, { className: 'star' + (me && r.n === me.n ? ' me' : ''), disabled: !onPick, onClick: () => onPick(r) }, h(StarIcon, { n: r.n }), h('span', null, (numbers ? title(r) : label(r)) + (r.name && me && r.n === me.n ? ' (you)' : '')))))))),
     h(ScrollArea.Scrollbar, { className: 'bar' }, h(ScrollArea.Thumb, { className: 'thumb' })));
+}
+
+// find any star, including the ones too old to be drawn or listed
+function StarFinder({ list, me, onPick }) {
+  const [text, setText] = useState(''), [found, setFound] = useState(null), q = text.replace(/\s+/g, ' ').trim();
+  useEffect(() => {
+    if (!q) return setFound(null);
+    let off = false;
+    const wait = setTimeout(async () => {
+      const near = list.filter(r => r.name && r.name.toLowerCase().includes(q.toLowerCase())); // also matches surnames in the list
+      try { const d = await api('/api/stars?q=' + encodeURIComponent(q)), got = new Set(d.stars.map(r => r.n)); if (!off) setFound({ q, stars: [...d.stars, ...near.filter(r => !got.has(r.n))].slice(0, 40) }); }
+      catch { if (!off) setFound({ q, stars: near, bad: true }); }
+    }, 250);
+    return () => { off = true; clearTimeout(wait); };
+  }, [q, list]);
+  const show = q && found;
+  return h(React.Fragment, null,
+    h(Field.Root, { className: 'field find' }, h(Field.Label, { className: 'lab' }, 'Find a star'),
+      h(Field.Control, { className: 'inp', type: 'search', value: text, onValueChange: setText, maxLength: 20, autoComplete: 'off', enterKeyHint: 'search', placeholder: 'Name or visitor number' })),
+    show && h('p', { className: 'found', role: 'status' }, found.stars.length ? plural(found.stars.length, 'star') + ' found' : found.bad ? 'Search isn’t working right now. Please try again.' : 'No star found. Try the start of a name, or a visitor number.'),
+    show ? h(StarList, { list: found.stars, me, onPick, numbers: true }) : h(StarList, { list, me, onPick }));
 }
 
 function NameForm({ onSave }) {
@@ -63,14 +85,14 @@ function NameForm({ onSave }) {
 function App() {
   const [data, setData] = useState({ rows: [], total: 0, me: null });
   const [live, setLive] = useState(false), [open, setOpen] = useState(false), [who, setWho] = useState(''), [speed, setSpeed] = useState(still ? 0 : 1);
-  const { rows, total, me } = data, wanted = useRef(0), key = me ? { n: me.n, token: me.token } : {};
+  const { rows, total, me } = data, wanted = useRef(0), next = useRef(0), [extra, setExtra] = useState([]), key = me ? { n: me.n, token: me.token } : {};
   const list = useMemo(() => me ? [rows.find(r => r.n === me.n) || { n: me.n, name: me.name, mine: true }, ...rows.filter(r => r.n !== me.n)] : rows, [rows, me]);
 
-  // the sky has a star for every visitor (the newest 300, plus everyone with a name); the list below only shows names
+  // the sky draws the newest 300 visitors, the newest 500 names, and any star someone has searched for
   const sky = useMemo(() => {
     const known = new Map(list.map(r => [r.n, r])), top = Math.max(total, me ? me.n : 0), from = Math.max(1, top - 299);
-    return [...Array.from({ length: Math.max(0, top - from + 1) }, (_, i) => known.get(top - i) || { n: top - i, name: null }), ...list.filter(r => r.n < from)];
-  }, [list, total, me]);
+    return [...Array.from({ length: Math.max(0, top - from + 1) }, (_, i) => known.get(top - i) || { n: top - i, name: null }), ...list.filter(r => r.n < from), ...extra.filter(r => r.n < from && !known.has(r.n))];
+  }, [list, total, me, extra]);
 
   useEffect(() => {
     const people = (async () => {
@@ -105,6 +127,10 @@ function App() {
     return () => { el.removeEventListener('touchstart', touch); };
   }, []);
 
+  // a star found by searching may not be in the sky yet: add it, then fly there once it's drawn
+  const visit = r => { if (sky.some(s => s.n === r.n)) return go(r.n); next.current = r.n; setExtra(x => [...x, r].slice(-20)); };
+  useEffect(() => { if (next.current && sky.some(s => s.n === next.current)) { const n = next.current; next.current = 0; go(n); } }, [sky]);
+
   const save = async name => { const d = await api('/api/name', { ...key, name }); setData(s => ({ ...s, me: { ...s.me, name: d.name }, rows: [{ n: s.me.n, name: d.name }, ...s.rows.filter(r => r.n !== s.me.n)] })); };
 
   return h(React.Fragment, null,
@@ -115,7 +141,7 @@ function App() {
       h('p', { 'aria-live': 'polite' }, me ? (me.name ? 'The star ' + me.name + ' is yours. You’re visitor ' + me.n.toLocaleString() + '.' : 'You’re visitor ' + me.n.toLocaleString() + ', and your star is already in the sky. Add your name to it.') : 'Every visitor gets a star.'),
       me && !me.name && h(NameForm, { onSave: save }),
       live && h(Button, { className: 'go2', onClick: () => go() }, 'Fly to the stars'),
-      h(StarList, { list, me, onPick: live ? go : null })), document.getElementById('stars-ui')),
+      total > 0 && h(StarFinder, { list, me, onPick: live ? visit : null })), document.getElementById('stars-ui')),
     h(Dialog.Root, { open, onOpenChange: toggle },
       h(Dialog.Portal, null, h(Dialog.Popup, { id: 'map', initialFocus: () => document.querySelector('#map .uni') || true },
         h('div', { className: 'stage', ref: stage }),
