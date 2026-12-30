@@ -56,6 +56,7 @@ form label{display:grid;gap:6px;font-weight:600}
 <p>The game starts by itself when they open the link. Keep this page open.</p>
 <button id="share">Share link</button>
 <button id="copy" class="alt">Copy link</button>
+<p id="off" role="status"></p>
 </section>
 <section id="play" hidden>
 <div class="score"><div id="sx"></div><small id="draws"></small><div id="so"></div></div>
@@ -115,7 +116,7 @@ let iceNow=[],heard=0;
 // notice quickly when the friend has gone, then wait for them to return
 setInterval(()=>{if(!live())return;if(Date.now()-heard>8000){drop();$('net').textContent='';draw();if(ws)ws.close()}else send({t:'ping'})},2000);
 const hear=async m=>{if(m.t==='left'){heard=Math.min(heard,Date.now()-5000)}
-else if(m.t==='ready'){iceNow=m.ice;if(side==='X'){key=crypto.randomUUID();begin(m.ice);wire(pc.createDataChannel('game'));await pc.setLocalDescription();signal({t:'offer',d:pc.localDescription})}}
+else if(m.t==='ready'){if(!self.RTCPeerConnection){show('play');draw();$('say').textContent='This browser blocks direct connections';$('net').textContent='Turn on WebRTC, or try another browser.';return}iceNow=m.ice;if(side==='X'){key=crypto.randomUUID();begin(m.ice);wire(pc.createDataChannel('game'));await pc.setLocalDescription();signal({t:'offer',d:pc.localDescription})}}
 else if(m.t==='offer'&&side==='O'){key=m.k;begin(iceNow);await pc.setRemoteDescription(m.d);await flush();await pc.setLocalDescription();signal({t:'answer',d:pc.localDescription})}
 else if(m.k!==key||!pc)return;
 else if(m.t==='answer'){await pc.setRemoteDescription(m.d);await flush()}
@@ -123,9 +124,9 @@ else if(m.t==='ice'){if(pc.remoteDescription)await pc.addIceCandidate(m.c).catch
 const flush=async()=>{for(const c of queue.splice(0))await pc.addIceCandidate(c).catch(()=>{})};
 let chain=Promise.resolve();
 const dial=()=>{if(gone)return;ws=new WebSocket(location.origin.replace('http','ws')+'/play/ws?room='+room+'&side='+side+'&id='+pid);
-ws.onopen=()=>{tries=0};
+ws.onopen=()=>{tries=0;$('off').textContent=''};
 ws.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch{return}if(m.t==='full'){gone=true;leave('That game already has two players.');return}chain=chain.then(()=>hear(m)).catch(()=>{})};
-ws.onclose=e=>{if(!gone&&e.code!==4000)setTimeout(dial,Math.min(15000,800*2**tries++))}};
+ws.onclose=e=>{if(!gone&&tries>1)$('off').textContent='Can’t reach the game server. Still trying.';if(!gone&&e.code!==4000)setTimeout(dial,Math.min(15000,800*2**tries++))}};
 const leave=why=>{gone=true;drop();if(ws)ws.close();history.replaceState(null,'','/play');show('home');$('oops').textContent=why||''};
 
 // joining: a side is locked per tab, so the same browser can also play itself in two tabs
