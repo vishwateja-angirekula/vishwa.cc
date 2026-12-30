@@ -33,42 +33,61 @@ async function iceServers(env) {
   } catch (e) { console.error('TURN login failed', String(e)); return stun; }
 }
 
-// A room only introduces two browsers to each other. It never sees or stores the game.
+// A room only introduces browsers to each other. It never sees or stores the game.
+// The first two people play (X and O). Everyone after that is audience (W) and is introduced to X.
+const HOLD = 30000; // a player who drops out keeps their seat this long
 export class Room extends DurableObject {
   async fetch(request) {
-    const q = new URL(request.url).searchParams, side = q.get('side') === 'X' ? 'X' : 'O', id = (q.get('id') || '').slice(0, 60);
+    const q = new URL(request.url).searchParams, side = ['X', 'W'].includes(q.get('side')) ? q.get('side') : 'O';
+    const id = side === 'W' ? crypto.randomUUID() : (q.get('id') || '').slice(0, 60);
     const [client, server] = Object.values(new WebSocketPair());
-    const others = this.ctx.getWebSockets().filter(w => w.readyState === 1);
-    const same = others.filter(w => w.deserializeAttachment()?.side === side);
+    const same = this.all(side), kept = side === 'W' ? null : await this.ctx.storage.get(side);
+    const full = side === 'W' ? same.length >= 20 : same.some(w => w.deserializeAttachment().id !== id) || (kept && kept.id !== id && Date.now() - kept.at < HOLD);
     this.ctx.acceptWebSocket(server);
-    if (same.some(w => w.deserializeAttachment().id !== id)) {
-      server.serializeAttachment({ side: '', id });
+    server.serializeAttachment({ side: full ? '' : side, id });
+    if (full) {
       server.send('{"t":"full"}');
       server.close(4001, 'full');
       return new Response(null, { status: 101, webSocket: client });
     }
+    if (side === 'W') {
+      const ice = await iceServers(this.env);
+      server.send(JSON.stringify({ t: 'watching', ice }));
+      this.one('X')?.send(JSON.stringify({ t: 'watch', w: id, ice }));
+      return new Response(null, { status: 101, webSocket: client });
+    }
     for (const w of same) { w.serializeAttachment({ side: '', id }); w.close(4000, 'replaced'); }
-    server.serializeAttachment({ side, id });
-    const peer = this.peer(side);
+    await this.ctx.storage.put(side, { id, at: Date.now() });
+    await this.ctx.storage.setAlarm(Date.now() + 864e5);
+    const peer = this.one(side === 'X' ? 'O' : 'X'), crowd = side === 'X' ? this.all('W') : [];
+    const ice = peer || crowd.length ? await iceServers(this.env) : null;
     if (peer) {
-      const ready = JSON.stringify({ t: 'ready', ice: await iceServers(this.env) });
+      const ready = JSON.stringify({ t: 'ready', ice });
       server.send(ready);
       peer.send(ready);
     } else server.send('{"t":"wait"}');
+    for (const w of crowd) server.send(JSON.stringify({ t: 'watch', w: w.deserializeAttachment().id, ice }));
     return new Response(null, { status: 101, webSocket: client });
   }
-  peer(side) {
-    return this.ctx.getWebSockets().find(w => w.readyState === 1 && w.deserializeAttachment()?.side === (side === 'X' ? 'O' : 'X'));
-  }
+  all(side) { return this.ctx.getWebSockets().filter(w => w.readyState === 1 && w.deserializeAttachment()?.side === side); }
+  one(side) { return this.all(side)[0]; }
   webSocketMessage(ws, text) {
     if (typeof text !== 'string' || text.length > 20000) return ws.close(1009, 'too big');
     let m;
     try { m = JSON.parse(text); } catch { return; }
-    const side = ws.deserializeAttachment()?.side;
-    if (side && ['offer', 'answer', 'ice'].includes(m?.t)) this.peer(side)?.send(text);
+    const { side, id } = ws.deserializeAttachment() || {};
+    if (!side || !['offer', 'answer', 'ice'].includes(m?.t)) return;
+    if (side === 'W') this.one('X')?.send(JSON.stringify({ ...m, from: id }));
+    else if (side === 'X' && m.to) this.all('W').find(w => w.deserializeAttachment().id === m.to)?.send(text);
+    else this.one(side === 'X' ? 'O' : 'X')?.send(JSON.stringify({ ...m, from: undefined }));
   }
-  webSocketClose(ws) {
-    const side = ws.deserializeAttachment()?.side;
-    if (side) this.peer(side)?.send('{"t":"left"}');
+  async webSocketClose(ws) {
+    const { side, id } = ws.deserializeAttachment() || {};
+    if (side === 'W') this.one('X')?.send(JSON.stringify({ t: 'unwatch', w: id }));
+    else if (side) {
+      this.one(side === 'X' ? 'O' : 'X')?.send('{"t":"left"}');
+      await this.ctx.storage.put(side, { id, at: Date.now() });
+    }
   }
+  async alarm() { if (this.ctx.getWebSockets().length) await this.ctx.storage.setAlarm(Date.now() + 864e5); else await this.ctx.storage.deleteAll(); }
 }

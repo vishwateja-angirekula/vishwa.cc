@@ -12,14 +12,14 @@ const LEVELS = [{ value: 'easy', label: 'Easy' }, { value: 'medium', label: 'Med
 
 let mode = '', room = '', side = '', pid = '', game = null, mine = null, sol = '', pal = 0, last = -1, met = false;
 let ws = null, pc = null, dc = null, key = '', queue = [], timer = 0, tries = 0, gone = false, iceNow = [], heard = 0;
-const ui = { screen: 'home', oops: '', off: '', fault: '', help: '', chat: false, unread: 0, peek: '' };
+const ui = { screen: 'home', oops: '', off: '', fault: '', help: '', chat: false, unread: 0, peek: '', crowd: 0, show: { n: {}, up: false } };
 let paint = () => {};
 const show = s => { ui.screen = s; paint(); };
-const draw = () => { ui.fault = ui.help = ''; paint(); };
+const draw = () => { ui.fault = ui.help = ''; cast(); paint(); };
 const other = s => s === 'X' ? 'O' : 'X';
 const live = () => !!dc && dc.readyState === 'open';
 const send = m => { if (live()) dc.send(JSON.stringify(m)); };
-const keep = () => save(mode === 'solo' ? 'sudoku:solo' : 'ttt:' + room + ':' + side, { game, mine, chat, at: Date.now() });
+const keep = () => side !== 'W' && save(mode === 'solo' ? 'sudoku:solo' : 'ttt:' + room + ':' + side, { game, mine, chat, at: Date.now() });
 
 // confetti when someone wins (skipped for people who ask for less motion, and never needed for the game to work)
 const confetti = import('https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.4/dist/confetti.module.mjs').then(m => m.default, () => null);
@@ -32,12 +32,12 @@ const party = async () => {
 // ---------- chat between the two players
 let chat = [], peekTimer = 0;
 const line1 = x => typeof x === 'string' ? x.replace(/\s+/g, ' ').trim().slice(0, 300) : '';
-const addChat = (x, me) => { chat = [...chat.slice(-199), { me, x }]; if (game) keep(); paint(); };
-const sendChat = x => { x = line1(x); if (!x || !live()) return false; send({ t: 'chat', x }); addChat(x, true); return true; };
-const hearChat = x => {
+const addChat = (x, me, by = '') => { chat = [...chat.slice(-199), { me, x, by }]; if (game) keep(); paint(); };
+const sendChat = x => { x = line1(x); if (!x || !live()) return false; send({ t: 'chat', x }); if (side === 'X') toCrowd({ t: 'chat', x, by: 'X' }); addChat(x, true); return true; };
+const hearChat = (x, by) => {
   if (!(x = line1(x))) return;
   if (!ui.chat) { ui.unread++; ui.peek = x; clearTimeout(peekTimer); peekTimer = setTimeout(() => { ui.peek = ''; paint(); }, 5000); }
-  addChat(x, false);
+  addChat(x, false, by);
 };
 
 // ---------- tic-tac-toe
@@ -110,21 +110,80 @@ const settle = () => {
 };
 const nextRound = lv => { const w = champ(); game = { ...game, lv: lv || game.lv, puz: makePuzzle(lv || game.lv), round: game.round + 1, X: game.X + (w === 'X'), O: game.O + (w === 'O'), tx: 0, to: 0 }; seat(); mine.t0 = Date.now(); keep(); send({ t: 'sync', game }); draw(); };
 
-// ---------- chess (rules come from chess.js; X and O are the two players, w says who has white)
-let Chess = null, seen = '~', brd = null, offer = '', asked = 0, inbox = Promise.resolve();
+// ---------- checkers and reversi: small rule engines with the same shape as chess.js. 'w' always moves first.
+const sqr = (f, r) => f >= 0 && f < 8 && r >= 0 && r < 8 ? 'abcdefgh'[f] + (r + 1) : '';
+const xy = s => [s.charCodeAt(0) - 97, s[1] - 1];
+const checkers = () => { // men step forward, kings both ways, jumps are compulsory; each jump is its own move
+  const b = new Map(), seenAt = {};
+  let t = 'w', chain = '', quiet = 0, reps = 0, all = null;
+  for (let r = 0; r < 8; r++) for (let f = 0; f < 8; f++) if ((f + r) % 2 === 0 && (r < 3 || r > 4)) b.set(sqr(f, r), { type: 'm', color: r < 3 ? 'w' : 'b' });
+  const from = (s, jump) => {
+    const x = b.get(s), out = [], [f, r] = xy(s);
+    if (!x || x.color !== t) return out;
+    for (const dr of x.type === 'k' ? [1, -1] : [t === 'w' ? 1 : -1]) for (const df of [-1, 1]) {
+      const next = sqr(f + df, r + dr), land = sqr(f + 2 * df, r + 2 * dr), y = b.get(next);
+      if (jump) { if (y && y.color !== t && land && !b.has(land)) out.push({ from: s, to: land, over: next }); } else if (next && !y) out.push({ from: s, to: next });
+    }
+    return out;
+  };
+  const list = () => { if (all) return all; if (chain) return all = from(chain, true); const own = [...b.keys()], j = own.flatMap(s => from(s, true)); return all = j.length ? j : own.flatMap(s => from(s, false)); };
+  return {
+    turn: () => t, get: s => b.get(s), inCheck: () => false, must: () => !!(list()[0] || {}).over, get chain() { return chain; },
+    moves: ({ square } = {}) => square ? list().filter(v => v.from === square) : list(),
+    tally: c => [...b.values()].filter(x => x.color === c).length,
+    winner: () => !list().length ? (t === 'w' ? 'b' : 'w') : quiet >= 80 || reps > 2 ? 'D' : '',
+    move({ from: a, to }) {
+      const v = list().find(v => v.from === a && v.to === to), x = b.get(a);
+      if (!v) throw Error('illegal');
+      const crown = x.type === 'm' && to[1] === (t === 'w' ? '8' : '1');
+      b.delete(a); b.set(to, crown ? { type: 'k', color: t } : x); if (v.over) b.delete(v.over);
+      quiet = v.over || x.type === 'm' ? 0 : quiet + 1; all = null; chain = '';
+      if (v.over && !crown && from(to, true).length) chain = to;
+      else { t = t === 'w' ? 'b' : 'w'; const k = t + [...b].map(([s, x]) => s + x.type + x.color).sort().join(''); reps = seenAt[k] = (seenAt[k] || 0) + 1; }
+    }
+  };
+};
+const reversi = () => { // a move is the square twice, like d3d3; a player who can't move is skipped
+  const b = new Map([['d4', 'b'], ['e5', 'b'], ['d5', 'w'], ['e4', 'w']]);
+  let t = 'w', passed = false;
+  const foe = c => c === 'w' ? 'b' : 'w';
+  const flips = (s, c) => {
+    if (b.has(s)) return [];
+    const [f, r] = xy(s), out = [];
+    for (const df of [-1, 0, 1]) for (const dr of [-1, 0, 1]) { const run = []; let i = 1, n; while ((n = sqr(f + df * i, r + dr * i)) && b.get(n) === foe(c)) { run.push(n); i++; } if (run.length && n && b.get(n) === c) out.push(...run); }
+    return out;
+  };
+  const can = c => Array.from({ length: 64 }, (_, i) => sqr(i % 8, i >> 3)).filter(s => flips(s, c).length).map(to => ({ from: to, to }));
+  const tally = c => [...b.values()].filter(x => x === c).length;
+  return {
+    turn: () => t, get: s => b.has(s) ? { type: 'd', color: b.get(s) } : undefined, inCheck: () => false, moves: () => can(t), tally, get passed() { return passed; },
+    winner: () => { if (can(t).length) return ''; const d = tally('w') - tally('b'); return d > 0 ? 'w' : d < 0 ? 'b' : 'D'; },
+    move({ from: a, to }) {
+      const f = a === to ? flips(to, t) : [];
+      if (!f.length) throw Error('illegal');
+      for (const s of [to, ...f]) b.set(s, t);
+      passed = !can(foe(t)).length && !!can(t).length;
+      if (!passed) t = foe(t);
+    }
+  };
+};
+
+// ---------- the board games (chess rules come from chess.js; X and O are the two players, w says who moves first)
+const BOARDS = ['chess', 'checkers', 'reversi'], boardy = g => !!g && BOARDS.includes(g.g);
+let Chess = null, seen = '~', brd = null, was = '', offer = '', asked = 0, inbox = Promise.resolve();
 const rules = import('https://cdn.jsdelivr.net/npm/chess.js@1.4.0/dist/esm/chess.js').then(m => !!(Chess = m.Chess), () => false);
 const NOCHESS = 'Chess couldn’t load. Check your connection and refresh.';
-const replay = m => { // the position after these moves, or null if one is illegal
-  if (m === seen) return brd;
-  const more = seen !== '~' && m.startsWith(seen), from = more ? seen.length : 0;
-  if (!more) brd = new Chess();
+const replay = (m, kind = game.g) => { // the position after these moves, or null if one is illegal
+  if (m === seen && kind === was) return brd;
+  const more = kind === was && seen !== '~' && m.startsWith(seen), from = more ? seen.length : 0;
+  if (!more) { brd = kind === 'checkers' ? checkers() : kind === 'reversi' ? reversi() : new Chess(); was = kind; }
   try { for (const u of m.slice(from).split(' ')) if (u) brd.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }); } catch { seen = '~'; return null; }
   seen = m;
   return brd;
 };
-const newChess = () => ({ g: 'chess', w: 'X', m: '', end: '', round: 1, X: 0, O: 0, D: 0 });
+const newBoard = g => ({ g, w: 'X', m: '', end: '', round: 1, X: 0, O: 0, D: 0 });
 const turnOf = () => (replay(game.m).turn() === 'w') === (game.w === 'X') ? 'X' : 'O';
-const result = () => { if (game.end) return game.end === 'draw' ? 'D' : other(game.end[1]); const c = replay(game.m); return c.isCheckmate() ? other(turnOf()) : c.isDraw() ? 'D' : ''; };
+const result = () => { if (game.end) return game.end === 'draw' ? 'D' : other(game.end[1]); const c = replay(game.m); if (c.winner) { const z = c.winner(); return z === 'w' ? game.w : z === 'b' ? other(game.w) : z; } return c.isCheckmate() ? other(turnOf()) : c.isDraw() ? 'D' : ''; };
 const settled = () => { const w = result(); if (w && w !== 'D') party(); keep(); draw(); };
 const step = (u, who) => { if (result() || turnOf() !== who) return false; const m = (game.m + ' ' + u).trim(); if (!replay(m)) return false; game = { ...game, m }; offer = ''; settled(); return true; };
 const finish = end => { if (result()) return; game = { ...game, end }; offer = ''; settled(); };
@@ -143,15 +202,16 @@ const chessMsg = m => {
 const valid = g => {
   if (!g || typeof g !== 'object') return false;
   if (g.g === 'sudoku') return LEVELS.some(l => l.value === g.lv) && typeof g.puz === 'string' && /^[1-9.]{81}$/.test(g.puz) && ['round', 'X', 'O', 'tx', 'to'].every(k => count(g[k])) && solve(g.puz, 2).length === 1;
-  if (g.g === 'chess') return !!Chess && ['X', 'O'].includes(g.w) && ['', 'draw', 'rX', 'rO'].includes(g.end) && ['round', 'X', 'O', 'D'].every(k => count(g[k])) && typeof g.m === 'string' && g.m.length < 6000 && /^(([a-h][1-8]){2}[qrbn]?( (?=.)|$))*$/.test(g.m) && !!replay(g.m);
+  if (boardy(g)) return (g.g !== 'chess' || !!Chess) && ['X', 'O'].includes(g.w) && ['', 'draw', 'rX', 'rO'].includes(g.end) && ['round', 'X', 'O', 'D'].every(k => count(g[k])) && typeof g.m === 'string' && g.m.length < 6000 && /^(([a-h][1-8]){2}[qrbn]?( (?=.)|$))*$/.test(g.m) && !!replay(g.m, g.g);
   return typeof g.b === 'string' && /^[XO.]{9}$/.test(g.b) && ['X', 'O'].includes(g.turn) && ['X', 'O'].includes(g.first) && ['X', 'O', 'D', 'seq'].every(k => count(g[k]));
 };
+const clean = g => g.g === 'sudoku' ? { g: 'sudoku', lv: g.lv, puz: g.puz, round: g.round, X: g.X, O: g.O, tx: g.tx, to: g.to } : boardy(g) ? { g: g.g, w: g.w, m: g.m, end: g.end, round: g.round, X: g.X, O: g.O, D: g.D } : { g: 'ttt', b: g.b, turn: g.turn, first: g.first, X: g.X, O: g.O, D: g.D, seq: g.seq };
 const adopt = g => {
   if (!valid(g)) return;
-  g = g.g === 'sudoku' ? { g: 'sudoku', lv: g.lv, puz: g.puz, round: g.round, X: g.X, O: g.O, tx: g.tx, to: g.to } : g.g === 'chess' ? { g: 'chess', w: g.w, m: g.m, end: g.end, round: g.round, X: g.X, O: g.O, D: g.D } : { g: 'ttt', b: g.b, turn: g.turn, first: g.first, X: g.X, O: g.O, D: g.D, seq: g.seq };
+  g = clean(g);
   if (!game || game.g !== g.g) { if (game && side === 'X') return; game = g; }
   else if (g.g === 'ttt') { if (g.seq <= game.seq) return; game = g; last = -1; }
-  else if (g.g === 'chess' && g.round === game.round) game = { ...game, m: g.m.startsWith(game.m) ? g.m : game.m, end: g.end && (side === 'O' || !game.end) ? g.end : game.end };
+  else if (boardy(g) && g.round === game.round) game = { ...game, m: g.m.startsWith(game.m) ? g.m : game.m, end: g.end && (side === 'O' || !game.end) ? g.end : game.end };
   else if (g.round > game.round) game = g;
   else if (g.round === game.round && g.puz === game.puz) game = { ...game, tx: game.tx || g.tx, to: game.to || g.to };
   if (game.g === 'sudoku') { seat(); if (!mine.t0) mine.t0 = Date.now(); send({ t: 'prog', n: filled(), round: game.round }); }
@@ -162,11 +222,61 @@ const adopt = g => {
 const drop = () => { clearTimeout(timer); if (dc) { dc.onopen = dc.onclose = dc.onmessage = null; dc.close(); } if (pc) { pc.onicecandidate = pc.onconnectionstatechange = pc.ondatachannel = null; pc.close(); } pc = dc = null; queue = []; };
 const signal = m => { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ ...m, k: key })); };
 const stuck = () => { if (!live()) { ui.fault = 'Couldn’t connect you two'; ui.help = 'Try another Wi-Fi or mobile data, then refresh.'; paint(); } };
+// the audience: player X sends the game to each watcher over their own link
+const crowd = new Map(); let shown = '';
+const fans = () => [...crowd.values()].filter(f => f.dc && f.dc.readyState === 'open');
+const toCrowd = m => { const s = JSON.stringify(m); for (const f of fans()) try { f.dc.send(s); } catch {} };
+const scene = () => ({ t: 'show', game, last, n: { X: game.g === 'sudoku' ? filled() : 0, O: pal }, up: live(), c: fans().length });
+const cast = () => { if (side !== 'X' || !game || !crowd.size) return; const m = scene(), s = JSON.stringify(m); if (s !== shown) { shown = s; toCrowd(m); } };
+const headcount = () => { ui.crowd = fans().length; send({ t: 'crowd', n: ui.crowd }); cast(); paint(); };
+const dropFan = w => { const f = crowd.get(w); if (!f) return; crowd.delete(w); f.pc.onconnectionstatechange = f.pc.onicecandidate = f.dc.onclose = null; f.pc.close(); headcount(); };
+const seatFan = async (w, ice, n = 0) => {
+  if (side !== 'X' || typeof w !== 'string') return;
+  dropFan(w);
+  const f = { k: crypto.randomUUID(), q: [], at: 0, pc: new RTCPeerConnection({ iceServers: ice, certificates: certs }) }, tellFan = m => { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ ...m, to: w, k: f.k })); };
+  crowd.set(w, f);
+  f.pc.onicecandidate = e => { if (e.candidate) tellFan({ t: 'ice', c: e.candidate }); };
+  f.pc.onconnectionstatechange = () => { if (f.pc.connectionState === 'failed') dropFan(w); };
+  f.dc = f.pc.createDataChannel('watch');
+  f.dc.onopen = () => { if (game) f.dc.send(JSON.stringify(scene())); headcount(); };
+  f.dc.onclose = () => dropFan(w);
+  f.dc.onmessage = e => {
+    let m; try { m = JSON.parse(e.data); } catch { return; }
+    if (m.t === 'ping') f.dc.send('{"t":"pong"}');
+    else if (m.t === 'chat' && line1(m.x) && Date.now() - f.at > 700) { f.at = Date.now(); const c = { t: 'chat', x: line1(m.x), by: 'a' }; hearChat(c.x, 'a'); send(c); for (const o of fans()) if (o !== f) o.dc.send(JSON.stringify(c)); }
+  };
+  try { await f.pc.setLocalDescription(); tellFan({ t: 'offer', d: f.pc.localDescription }); } catch { if (n < 3 && crowd.get(w) === f) setTimeout(() => seatFan(w, ice, n + 1), 400); }
+};
+const hearFan = async m => {
+  const f = crowd.get(m.from); if (!f || m.k !== f.k) return;
+  if (m.t === 'answer') { await f.pc.setRemoteDescription(m.d); for (const c of f.q.splice(0)) await f.pc.addIceCandidate(c).catch(() => {}); }
+  else if (m.t === 'ice') { if (f.pc.remoteDescription) await f.pc.addIceCandidate(m.c).catch(() => {}); else f.q.push(m.c); }
+};
+// ...and this is the watcher's end
+const won = () => !game ? '' : boardy(game) ? result() : game.g === 'sudoku' ? champ() : line(game.b) ? game.b[line(game.b)[0]] : '';
+const see = async m => {
+  if (m.game && m.game.g === 'chess' && !(await rules)) return leave(NOCHESS);
+  if (!valid(m.game)) return;
+  const fresh = !game, before = won();
+  game = clean(m.game); last = Number.isInteger(m.last) ? m.last : -1;
+  ui.show = { up: !!m.up, n: { X: +(m.n || {}).X || 0, O: +(m.n || {}).O || 0 } }; ui.crowd = count(m.c) ? m.c : 1;
+  if (!fresh && !before && won() && won() !== 'D') party();
+  draw();
+};
+const watch = c => {
+  c.onopen = () => { clearTimeout(timer); heard = Date.now(); draw(); };
+  c.onclose = draw;
+  c.onmessage = e => { heard = Date.now(); let m; try { m = JSON.parse(e.data); } catch { return; } inbox = inbox.then(() => m.t === 'chat' ? hearChat(m.x, ['X', 'O'].includes(m.by) ? m.by : 'a') : m.t === 'show' ? see(m) : null).catch(() => {}); };
+};
+const reset = s => { side = s; game = mine = null; chat = []; met = false; ui.screen = 'play'; ui.crowd = 0; ui.show = { n: {}, up: false }; paint(); };
+const takeSeat = () => { reset('O'); drop(); if (ws) ws.close(); };
 const wire = c => {
   dc = c;
+  if (side === 'W') return watch(c);
   c.onopen = () => {
     clearTimeout(timer); met = true; heard = Date.now(); ui.screen = 'play';
     if (game) { if (game.g === 'sudoku' && !mine.t0) mine.t0 = Date.now(); send({ t: 'sync', game }); if (game.g === 'sudoku') send({ t: 'prog', n: filled(), round: game.round }); keep(); }
+    if (side === 'X') headcount();
     draw();
   };
   c.onclose = draw;
@@ -177,13 +287,14 @@ const wire = c => {
     inbox = inbox.then(async () => { if (m.t === 'sync' && m.game && m.game.g === 'chess' && !(await rules)) return leave(NOCHESS); take(m); }).catch(() => {});
   };
   const take = m => {
-    if (m.t === 'chat') hearChat(m.x);
+    if (m.t === 'chat') { hearChat(m.x, side === 'O' && m.by === 'a' ? 'a' : ''); if (side === 'X') toCrowd({ t: 'chat', x: line1(m.x), by: 'O' }); }
+    else if (m.t === 'crowd') { if (side === 'O' && count(m.n)) { ui.crowd = m.n; paint(); } }
     else if (m.t === 'sync') adopt(m.game);
     else if (!game) return;
     else if (game.g === 'ttt') {
       if (m.t === 'move' && Number.isInteger(m.i) && m.i >= 0 && m.i < 9 && m.seq === game.seq + 1) move(m.i, other(side));
       else if (m.t === 'again' && m.seq === game.seq + 1) again();
-    } else if (game.g === 'chess') chessMsg(m);
+    } else if (boardy(game)) chessMsg(m);
     else if (m.t === 'next') { if (side === 'X' && champ()) nextRound(); }
     else if (m.round !== game.round) return;
     else if (m.t === 'prog' && count(m.n)) { pal = Math.min(81, m.n); draw(); }
@@ -207,12 +318,16 @@ const begin = (ice, n = 0) => {
 setInterval(() => { if (!live()) return; if (Date.now() - heard > 8000) { drop(); draw(); if (ws) ws.close(); } else send({ t: 'ping' }); }, 2000);
 const flush = async () => { for (const c of queue.splice(0)) await pc.addIceCandidate(c).catch(() => {}); };
 const hear = async m => {
+  if (m.t === 'watch') return seatFan(m.w, m.ice);
+  if (m.t === 'unwatch') return dropFan(m.w);
+  if (m.from) return hearFan(m);
+  if (m.t === 'watching') { iceNow = m.ice; if (!self.RTCPeerConnection) { ui.fault = 'This browser can’t show live games'; paint(); } return; }
   if (m.t === 'left') heard = Math.min(heard, Date.now() - 5000);
   else if (m.t === 'ready') {
     if (!self.RTCPeerConnection) { ui.screen = 'play'; ui.fault = 'This browser can’t play with friends'; ui.help = 'Turn on WebRTC, or try another browser.'; paint(); return; }
     iceNow = m.ice;
     if (side === 'X') await offerUp(0);
-  } else if (m.t === 'offer' && side === 'O') { key = m.k; begin(iceNow); await pc.setRemoteDescription(m.d); await flush(); await pc.setLocalDescription(); signal({ t: 'answer', d: pc.localDescription }); }
+  } else if (m.t === 'offer' && side !== 'X') { key = m.k; begin(iceNow); await pc.setRemoteDescription(m.d); await flush(); await pc.setLocalDescription(); signal({ t: 'answer', d: pc.localDescription }); }
   else if (m.k !== key || !pc) return;
   else if (m.t === 'answer') { await pc.setRemoteDescription(m.d); await flush(); }
   else if (m.t === 'ice') { if (pc.remoteDescription) await pc.addIceCandidate(m.c).catch(() => {}); else queue.push(m.c); }
@@ -222,7 +337,7 @@ const dial = () => {
   if (gone) return;
   ws = new WebSocket(location.origin.replace('http', 'ws') + '/play/ws?room=' + room + '&side=' + side + '&id=' + pid);
   ws.onopen = () => { tries = 0; ui.off = ''; paint(); };
-  ws.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch { return; } if (m.t === 'full') return leave('That game already has two players.'); chain = chain.then(() => hear(m)).catch(() => {}); };
+  ws.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch { return; } if (m.t === 'full') return side === 'W' ? leave('The audience is full. Try again in a bit.') : reset('W'); chain = chain.then(() => hear(m)).catch(() => {}); };
   ws.onclose = e => { if (gone || e.code === 4000) return; if (tries > 1) { ui.off = 'Can’t reach the game server. Still trying.'; paint(); } setTimeout(dial, Math.min(15000, 800 * 2 ** tries++)); };
 };
 const leave = why => { gone = true; drop(); if (ws) ws.close(); history.replaceState(null, '', '/play'); ui.oops = why || ''; show('home'); };
@@ -232,18 +347,18 @@ const hold = s => navigator.locks ? new Promise(done => navigator.locks.request(
 const enter = async (code, start) => {
   mode = 'room'; room = code; side = ''; gone = false;
   for (const s of start || load('ttt:' + room + ':X') ? ['X', 'O'] : ['O']) if (await hold(s)) { side = s; break; }
-  if (!side) return leave('This game is already open in another tab.');
+  if (!side) side = 'W';
   pid = load('ttt:me'); if (!pid) { pid = crypto.randomUUID(); save('ttt:me', pid); }
   const old = load('ttt:' + room + ':' + side);
   if (((start || (old && old.game) || {}).g) === 'chess' && !(await rules)) return leave(NOCHESS);
   if (start) game = start;
   else if (old && valid(old.game)) { game = { g: 'ttt', ...old.game }; mine = old.mine || null; }
-  chat = !start && old && Array.isArray(old.chat) ? old.chat.filter(c => c && line1(c.x)).map(c => ({ me: !!c.me, x: line1(c.x) })).slice(-200) : [];
+  chat = !start && old && Array.isArray(old.chat) ? old.chat.filter(c => c && line1(c.x)).map(c => ({ me: !!c.me, x: line1(c.x), by: c.by === 'a' ? 'a' : '' })).slice(-200) : [];
   if (game && game.g === 'sudoku') seat();
-  met = !start && !!game && (game.g === 'sudoku' ? !!mine.t0 : game.g === 'chess' ? !!game.m || game.round > 1 : game.seq > 0);
+  met = !start && !!game && (game.g === 'sudoku' ? !!mine.t0 : boardy(game) ? !!game.m || game.round > 1 : game.seq > 0);
   if (game) keep();
   if (location.hash !== '#' + room) history.replaceState(null, '', '/play#' + room);
-  show(met || side === 'O' ? 'play' : 'wait'); dial();
+  show(met || side !== 'X' ? 'play' : 'wait'); dial();
 };
 const host = g => { const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', r = crypto.getRandomValues(new Uint8Array(5)); enter([...r].map(x => A[x % 32]).join(''), g); };
 const solo = lv => {
@@ -255,6 +370,11 @@ const solo = lv => {
 };
 
 // ---------- screens
+const who = s => side === 'W' ? 'Player ' + (s === 'X' ? 1 : 2) : s === side ? 'You' : 'Friend';
+const wins = s => side === 'W' ? who(s) + ' wins' : s === side ? 'You win!' : 'Your friend wins';
+const turns = s => side === 'W' ? who(s) + '’s turn' : s === side ? 'Your turn' : 'Your friend’s turn';
+const linked = () => live() && (side !== 'W' || ui.show.up);
+const waiting = () => side === 'W' ? 'Waiting for the players' : met ? 'Waiting for your friend to come back' : 'Connecting';
 const link = () => location.origin + '/play#' + room;
 const pts = Array.from({ length: 12 }, (_, i) => { const a = i * Math.PI / 6 - Math.PI / 2, r = i % 2 ? 17 : 46; return (50 + Math.cos(a) * r).toFixed(1) + ',' + (50 + Math.sin(a) * r).toFixed(1); }).join(' ');
 const ring = { fill: 'none', stroke: '#ffdccf', strokeWidth: 6 };
@@ -269,9 +389,11 @@ const Home = () => {
   const join = v => { if (/^[A-HJ-NP-Z2-9]{5}$/.test(v)) enter(v); else { ui.oops = 'Codes have five letters or numbers, like K7QMA.'; paint(); } };
   return h('section', null, h('h1', null, 'Games'),
     h(Tabs.Root, { value: tab, onValueChange: v => { setTab(v); save('play:tab', v); } },
-      h(Tabs.List, { className: 'tabs', 'aria-label': 'Choose a game' }, h(Tabs.Tab, { value: 'ttt', className: 'tab' }, 'Tic-tac-toe'), h(Tabs.Tab, { value: 'chess', className: 'tab' }, 'Chess'), h(Tabs.Tab, { value: 'sudoku', className: 'tab' }, 'Sudoku'), h(Tabs.Indicator, { className: 'ind' })),
+      h(Tabs.List, { className: 'tabs', 'aria-label': 'Choose a game' }, GAMES.map(([v, name, icon]) => h(Tabs.Tab, { key: v, value: v, className: 'tab' }, icon(), name))),
       h(Tabs.Panel, { value: 'ttt', className: 'panel' }, h('p', null, 'Star against planet. Start a game and send the link to a friend.'), h(Button, { className: 'btn', onClick: () => host(newTtt()) }, 'Play with a friend')),
-      h(Tabs.Panel, { value: 'chess', className: 'panel' }, h('p', null, 'Full rules, no clock. You start with white, then swap colours each game.'), h(Button, { className: 'btn', onClick: async () => { if (await rules) host(newChess()); else { ui.oops = NOCHESS; paint(); } } }, 'Play with a friend')),
+      h(Tabs.Panel, { value: 'chess', className: 'panel' }, h('p', null, 'Full rules, no clock. You start with white, then swap colours each game.'), h(Button, { className: 'btn', onClick: async () => { if (await rules) host(newBoard('chess')); else { ui.oops = NOCHESS; paint(); } } }, 'Play with a friend')),
+      h(Tabs.Panel, { value: 'checkers', className: 'panel' }, h('p', null, 'Jump over pieces to take them. If you can jump, you have to. Reach the far side to get a king.'), h(Button, { className: 'btn', onClick: () => host(newBoard('checkers')) }, 'Play with a friend')),
+      h(Tabs.Panel, { value: 'reversi', className: 'panel' }, h('p', null, 'Trap your friend’s discs between yours to flip them. Most discs at the end wins.'), h(Button, { className: 'btn', onClick: () => host(newBoard('reversi')) }, 'Play with a friend')),
       h(Tabs.Panel, { value: 'sudoku', className: 'panel' }, h('p', null, 'You both get the same puzzle. First to finish wins. Or solve one on your own.'),
         h(Level, { value: lv, onChange: setLv }),
         h(Button, { className: 'btn', onClick: () => host(newSudoku(lv)) }, 'Race a friend'),
@@ -285,18 +407,18 @@ const Home = () => {
 const Wait = () => {
   const [copied, setCopied] = React.useState('');
   return h('section', null, h('h1', null, 'Send this to a friend'), h('p', { className: 'code' }, room),
-    h('p', null, (game.g === 'sudoku' ? 'The Sudoku race' : 'The game') + ' starts by itself when they open the link. Keep this page open.'),
-    navigator.share && h(Button, { className: 'btn', onClick: () => navigator.share({ title: 'Play with me', text: game.g === 'sudoku' ? 'Race me at Sudoku' : game.g === 'chess' ? 'Play me at chess' : 'Play me at tic-tac-toe', url: link() }).catch(() => {}) }, 'Share link'),
+    h('p', null, (game.g === 'sudoku' ? 'The Sudoku race' : 'The game') + ' starts by itself when they open the link. Anyone after that joins the audience. Keep this page open.'),
+    navigator.share && h(Button, { className: 'btn', onClick: () => navigator.share({ title: 'Play with me', text: game.g === 'sudoku' ? 'Race me at Sudoku' : boardy(game) ? 'Play me at ' + game.g : 'Play me at tic-tac-toe', url: link() }).catch(() => {}) }, 'Share link'),
     h(Button, { className: 'btn alt', onClick: async () => { try { await navigator.clipboard.writeText(link()); setCopied('Copied'); } catch { setCopied(link()); } setTimeout(() => setCopied(''), 3000); } }, copied || 'Copy link'),
     h('p', { role: 'status' }, ui.off));
 };
 const Ttt = () => {
-  const b = game.b, w = line(b), end = over(b), my = game.turn === side, up = live();
-  const Player = s => h('div', { className: !end && game.turn === s ? 'on' : '' }, h(Mark, { s }), h('span', null, h('small', null, s === side ? 'You' : 'Friend'), h('b', null, game[s])));
+  const b = game.b, w = line(b), end = over(b), my = game.turn === side, up = linked();
+  const Player = s => h('div', { className: !end && game.turn === s ? 'on' : '' }, h(Mark, { s }), h('span', null, h('small', null, who(s)), h('b', null, game[s])));
   return h('section', null, h('div', { className: 'score' }, Player('X'), h('small', null, game.D ? game.D + (game.D === 1 ? ' draw' : ' draws') : 'vs'), Player('O')),
-    h('p', { id: 'say', 'aria-live': 'polite' }, ui.fault || (!up ? (met ? 'Waiting for your friend to come back' : 'Connecting') : w ? (b[w[0]] === side ? 'You win!' : 'Your friend wins') : end ? 'It’s a draw' : my ? 'Your turn' : 'Your friend’s turn')),
+    h('p', { id: 'say', 'aria-live': 'polite' }, ui.fault || (!up ? waiting() : w ? wins(b[w[0]]) : end ? 'It’s a draw' : turns(game.turn))),
     h('div', { id: 'board', role: 'group', 'aria-label': 'Board' }, [...b].map((c, i) => h(Button, { key: i, className: 'cell' + (w && w.includes(i) ? ' win' : '') + (i === last ? ' new' : ''), disabled: c !== '.' || end || !my || !up, focusableWhenDisabled: true, 'aria-label': 'Square ' + (i + 1) + (c === '.' ? ', empty' : c === 'X' ? ', star' : ', planet'), onClick: () => { if (live() && move(i, side)) send({ t: 'move', i, seq: game.seq }); } }, c !== '.' && h(Mark, { s: c })))),
-    end && up && h(Button, { className: 'btn', onClick: () => { again(); send({ t: 'again', seq: game.seq }); } }, 'Play again'),
+    end && up && side !== 'W' && h(Button, { className: 'btn', onClick: () => { again(); send({ t: 'again', seq: game.seq }); } }, 'Play again'),
     ui.help && h('p', { className: 'small' }, ui.help));
 };
 const clock = ms => { const s = Math.floor(ms / 1000); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
@@ -342,39 +464,54 @@ const SHAPES = {
 };
 const NAMES = { p: 'pawn', r: 'rook', n: 'knight', b: 'bishop', q: 'queen', k: 'king' };
 const Piece = ({ t, c }) => h('svg', { viewBox: '3 2 39 40', className: 'pc ' + c, 'aria-hidden': true }, SHAPES[t].map((x, i) => h(x[0], { key: i, ...x[1] })), h('path', { d: 'M11 39.500h23v-3q0-3-3-3H14q-3 0-3 3z' }));
+const Disc = ({ kind, t, c }) => h('svg', { viewBox: '0 0 40 40', className: 'disc ' + kind[0] + c, 'aria-hidden': true }, h('circle', { cx: 20, cy: 21.5, r: 16, className: 'edge' }), h('circle', { cx: 20, cy: 19, r: 16 }), kind === 'checkers' && h('circle', { cx: 20, cy: 19, r: 11, className: 'groove' }), t === 'k' && h('path', { d: 'M12.5 25l-1.500-11 5 4 4-7 4 7 5-4-1.500 11z', className: 'crown' }));
+const Man = x => h(x.kind === 'chess' ? Piece : Disc, x);
+const called = (kind, x) => kind === 'chess' ? (x.color === 'w' ? 'white ' : 'black ') + NAMES[x.type] : kind === 'checkers' ? (x.color === 'w' ? 'red ' : 'white ') + (x.type === 'k' ? 'king' : 'piece') : (x.color === 'w' ? 'dark' : 'light') + ' disc';
+const Tally = ({ c, kind, col, name }) => h('div', { className: 'taken tally' }, h(Disc, { kind, t: 'm', c: col }), c.tally(col), h('small', null, name));
+const GAMES = [['ttt', 'Tic-tac-toe', () => h(Mark, { s: 'X' })], ['chess', 'Chess', () => h(Piece, { t: 'n', c: 'w' })], ['checkers', 'Checkers', () => h(Disc, { kind: 'checkers', t: 'k', c: 'w' })], ['reversi', 'Reversi', () => h('svg', { viewBox: '0 0 40 40', 'aria-hidden': true }, h('circle', { cx: 15, cy: 16, r: 12, fill: '#fff4ec' }), h('circle', { cx: 25, cy: 25, r: 12, fill: '#0a1f1f', stroke: '#ffdccf', strokeWidth: 1.5 }))], ['sudoku', 'Sudoku', () => h('svg', { viewBox: '0 0 40 40', 'aria-hidden': true }, h('path', { d: 'M5 5h30v30H5zM15 5v30M25 5v30M5 15h30M5 25h30', fill: 'none', stroke: '#7fd6c2', strokeWidth: 2.2 }), h('path', { d: 'M16 16h8v8h-8z', fill: '#ff6f52' }))]];
 const Taken = ({ c, col }) => { const left = { p: 8, n: 2, b: 2, r: 2, q: 1 }; c.board().flat().forEach(x => { if (x && x.color === col && x.type !== 'k') left[x.type]--; }); return h('div', { className: 'taken' }, ['q', 'r', 'b', 'n', 'p'].flatMap(t => Array.from({ length: Math.max(0, left[t]) }, (_, i) => h(Piece, { key: t + i, t, c: col })))); };
 const ChessGame = () => {
   const [at, setAt] = React.useState(''), [spot, setSpot] = React.useState(''), [promo, setPromo] = React.useState(''), grid = React.useRef(null);
-  const c = replay(game.m), me = game.w === side ? 'w' : 'b', foe = me === 'w' ? 'b' : 'w', w = result(), up = live(), my = !w && up && turnOf() === side, check = c.inCheck();
+  const c = replay(game.m), me = game.w === side || side === 'W' ? 'w' : 'b', foe = me === 'w' ? 'b' : 'w', w = result(), up = linked(), my = !w && up && turnOf() === side, check = c.inCheck(), kind = game.g, rev = kind === 'reversi', held = my && c.chain ? c.chain : at, must = kind === 'checkers' && my && c.must();
   const files = [...(me === 'w' ? 'abcdefgh' : 'hgfedcba')], squares = [...(me === 'w' ? '87654321' : '12345678')].flatMap(n => files.map(f => f + n));
-  const to = new Map(my && at ? c.moves({ square: at, verbose: true }).map(v => [v.to, v]) : []), past = game.m.split(' ').at(-1), focus = spot || (me === 'w' ? 'e2' : 'e7');
+  const to = new Map(my && (rev || held) ? c.moves(rev ? {} : { square: held, verbose: true }).map(v => [v.to, v]) : []), past = game.m.split(' ').at(-1), focus = spot || (me === 'w' ? 'e2' : 'e7');
   const go = u => { const n = game.m.length; if (live() && step(u, side)) tell('mv', { u, n }); setAt(''); setPromo(''); };
-  const tap = s => { setSpot(s); if (to.has(s)) { if (to.get(s).promotion) setPromo(at + s); else go(at + s); } else { const x = c.get(s); setAt(my && x && x.color === me && s !== at ? s : ''); } };
+  const tap = s => { setSpot(s); if (to.has(s)) { if (to.get(s).promotion) setPromo(at + s); else go((rev ? s : held) + s); } else { const x = c.get(s); setAt(!rev && my && x && x.color === me && s !== at ? s : ''); } };
   const keys = e => {
     const i = squares.indexOf(focus), d = { ArrowLeft: i % 8 ? -1 : 0, ArrowRight: i % 8 < 7 ? 1 : 0, ArrowUp: i > 7 ? -8 : 0, ArrowDown: i < 56 ? 8 : 0 }[e.key];
     if (e.key === 'Escape') setAt(''); else if (d !== undefined) { e.preventDefault(); setSpot(squares[i + d]); grid.current.children[i + d].focus(); }
   };
-  const why = game.end === 'draw' ? 'You agreed a draw' : game.end ? (w === side ? 'Your friend resigned. You win!' : 'You resigned') : !w ? '' : w !== 'D' ? (w === side ? 'Checkmate. You win!' : 'Checkmate. Your friend wins') : c.isStalemate() ? 'Stalemate. It’s a draw' : c.isInsufficientMaterial() ? 'Draw. Not enough pieces to win' : c.isThreefoldRepetition() ? 'Draw. Same position three times' : 'Draw. Fifty moves without progress';
-  const Player = s => h('div', { className: !w && turnOf() === s ? 'on' : '' }, h(Piece, { t: 'k', c: game.w === s ? 'w' : 'b' }), h('span', null, h('small', null, s === side ? 'You' : 'Friend'), h('b', null, game[s] + (w === s ? 1 : 0))));
+  const why = game.end === 'draw' ? (side === 'W' ? 'They agreed a draw' : 'You agreed a draw') : game.end ? (side === 'W' ? who(other(w)) + ' resigned. ' + wins(w) : w === side ? 'Your friend resigned. You win!' : 'You resigned') : !w ? '' : kind !== 'chess' ? (w === 'D' ? 'It’s a draw' : (rev ? (w === side ? 'You win' : side === 'W' ? wins(w) : 'Your friend wins') : wins(w)) + (rev ? ' ' + Math.max(c.tally('w'), c.tally('b')) + ' to ' + Math.min(c.tally('w'), c.tally('b')) : '')) : w !== 'D' ? 'Checkmate. ' + wins(w) : c.isStalemate() ? 'Stalemate. It’s a draw' : c.isInsufficientMaterial() ? 'Draw. Not enough pieces to win' : c.isThreefoldRepetition() ? 'Draw. Same position three times' : 'Draw. Fifty moves without progress';
+  const Player = s => h('div', { className: !w && turnOf() === s ? 'on' : '' }, h(Man, { kind, t: kind === 'chess' ? 'k' : 'm', c: game.w === s ? 'w' : 'b' }), h('span', null, h('small', null, who(s)), h('b', null, game[s] + (w === s ? 1 : 0))));
   const draws = game.D + (w === 'D' ? 1 : 0);
   return h('section', { className: 'chess' }, h('div', { className: 'score' }, Player('X'), h('small', null, draws ? draws + (draws === 1 ? ' draw' : ' draws') : 'vs'), Player('O')),
-    h('p', { id: 'say', 'aria-live': 'polite' }, ui.fault || why || (!up ? (met ? 'Waiting for your friend to come back' : 'Connecting') : (check ? 'Check! ' : '') + (my ? 'Your turn' : 'Your friend’s turn'))),
-    h(Taken, { c, col: me }),
-    h('div', { id: 'chess', ref: grid, role: 'group', 'aria-label': 'Chess board', onKeyDown: keys }, squares.map((s, i) => {
-      const x = c.get(s), hit = to.has(s), cls = ['csq', (Math.floor(i / 8) + i) % 2 ? 'dk' : 'lt', s === at ? 'pick' : past.slice(0, 2) === s || past.slice(2, 4) === s ? 'past' : '', check && x && x.type === 'k' && x.color === c.turn() ? 'chk' : '', hit ? (x ? 'take' : 'dot') : ''].filter(Boolean).join(' ');
-      return h(Button, { key: s, className: cls, 'data-sq': s, tabIndex: s === focus ? 0 : -1, 'aria-label': s + ', ' + (x ? (x.color === 'w' ? 'white ' : 'black ') + NAMES[x.type] : 'empty') + (hit ? ', can move here' : ''), 'aria-pressed': s === at, onClick: () => tap(s) },
-        i % 8 === 0 && h('i', { className: 'rk' }, s[1]), i > 55 && h('i', { className: 'fl' }, s[0]), x && h(Piece, { t: x.type, c: x.color }));
+    h('p', { id: 'say', 'aria-live': 'polite' }, ui.fault || why || (!up ? waiting() : (check ? 'Check! ' : c.passed ? (side === 'W' ? who(other(turnOf())) : my ? 'Your friend' : 'You') + ' can’t move. ' : '') + (must ? (c.chain ? 'Jump again!' : 'Your turn. You have to jump') : turns(turnOf())))),
+    kind === 'chess' ? h(Taken, { c, col: me }) : h(Tally, { c, kind, col: foe, name: who(me === 'w' ? other(game.w) : game.w) }),
+    h('div', { id: 'chess', className: kind, ref: grid, role: 'group', 'aria-label': 'Board', onKeyDown: keys }, squares.map((s, i) => {
+      const x = c.get(s), hit = to.has(s), cls = ['csq', (Math.floor(i / 8) + i) % 2 ? 'dk' : 'lt', s === held ? 'pick' : must && !held && c.moves({ square: s }).length ? 'can' : past.slice(0, 2) === s || past.slice(2, 4) === s ? 'past' : '', check && x && x.type === 'k' && x.color === c.turn() ? 'chk' : '', hit ? (x ? 'take' : 'dot') : ''].filter(Boolean).join(' ');
+      return h(Button, { key: s, className: cls, 'data-sq': s, tabIndex: s === focus ? 0 : -1, 'aria-label': s + ', ' + (x ? called(kind, x) : 'empty') + (hit ? ', can move here' : ''), 'aria-pressed': s === held, onClick: () => tap(s) },
+        i % 8 === 0 && h('i', { className: 'rk' }, s[1]), i > 55 && h('i', { className: 'fl' }, s[0]), x && h(Man, { kind, t: x.type, c: x.color }));
     })),
-    h(Taken, { c, col: foe }),
+    kind === 'chess' ? h(Taken, { c, col: foe }) : h(Tally, { c, kind, col: me, name: who(me === 'w' ? game.w : other(game.w)) }),
     ui.help && h('p', { className: 'small' }, ui.help),
-    w ? up && h(Button, { className: 'btn', onClick: () => { rematch(); send({ t: 'again', round: game.round }); } }, 'Play again')
+    side === 'W' ? null : w ? up && h(Button, { className: 'btn', onClick: () => { rematch(); send({ t: 'again', round: game.round }); } }, 'Play again')
       : offer && offer !== side ? h('div', { className: 'tools two' }, h('p', null, 'Your friend offers a draw'), h(Button, { className: 'btn', onClick: () => { tell('agree'); finish('draw'); } }, 'Accept'), h(Button, { className: 'btn alt', onClick: () => { tell('decline'); offer = ''; paint(); } }, 'Decline'))
       : h('div', { className: 'tools two' }, h(Button, { className: 'btn alt', disabled: !up || offer === side, focusableWhenDisabled: true, onClick: () => { offer = side; asked = game.round; tell('offer'); paint(); } }, offer === side ? 'Draw offered' : 'Offer draw'),
         h(AlertDialog.Root, null, h(AlertDialog.Trigger, { className: 'btn alt', disabled: !up }, 'Resign'), h(AlertDialog.Portal, null, h(AlertDialog.Backdrop, { className: 'back' }), h(AlertDialog.Popup, { className: 'dlg' }, h(AlertDialog.Title, null, 'Resign this game?'), h(AlertDialog.Description, null, 'Your friend gets the win.'),
           h('div', { className: 'tools two' }, h(AlertDialog.Close, { className: 'btn alt' }, 'Keep playing'), h(AlertDialog.Close, { className: 'btn', onClick: () => { tell('resign'); finish('r' + side); } }, 'Resign')))))),
     h(Dialog.Root, { open: !!promo && my, onOpenChange: o => { if (!o) setPromo(''); } }, h(Dialog.Portal, null, h(Dialog.Backdrop, { className: 'back' }), h(Dialog.Popup, { className: 'dlg' }, h(Dialog.Title, null, 'Promote your pawn'), h('div', { className: 'promo' }, ['q', 'r', 'b', 'n'].map(t => h(Button, { key: t, className: 'csq dk', 'aria-label': NAMES[t], onClick: () => go(promo + t) }, h(Piece, { t, c: me }))))))));
 };
-const Play = () => !game ? h('section', null, h('p', { id: 'say', 'aria-live': 'polite' }, ui.fault || 'Connecting'), ui.help && h('p', { className: 'small' }, ui.help)) : h(game.g === 'sudoku' ? Sudoku : game.g === 'chess' ? ChessGame : Ttt, { key: game.puz || game.g + (game.round || '') });
+const SudokuShow = () => { // the audience sees the puzzle and the race, never anyone's answers
+  const w = champ(), blanks = [...game.puz].filter(c => c === '.').length;
+  return h('section', null, h('div', { className: 'info' }, h('span', null, LEVELS.find(l => l.value === game.lv).label + ' Sudoku'), h('span', null, 'Round ' + game.round)),
+    h('div', { className: 'race' }, ['X', 'O'].map(s => h(Progress.Root, { key: s, className: 'prog wide' + (s === 'O' ? ' friend' : ''), value: w === s ? blanks : Math.min(blanks, ui.show.n[s]), max: blanks }, h(Progress.Label, null, who(s)), h(Progress.Track, { className: 'track' }, h(Progress.Indicator, { className: 'fill' })), h('b', null, game[s] + (w === s ? 1 : 0))))),
+    h('p', { id: 'say', 'aria-live': 'polite' }, ui.fault || (w ? wins(w) + ' in ' + clock(game[w === 'X' ? 'tx' : 'to']) : linked() ? 'The race is on' : waiting())),
+    h('div', { id: 'grid', role: 'img', 'aria-label': 'The puzzle they are solving' }, [...game.puz].map((c, i) => h('span', { key: i, className: 'sq given' + (i % 9 === 2 || i % 9 === 5 ? ' r3' : '') + ([2, 5].includes(Math.floor(i / 9)) ? ' b3' : '') }, c === '.' ? '' : c))));
+};
+const Play = () => h(React.Fragment, null, h(Stage), game && mode === 'room' && (side === 'W' || ui.crowd > 0) && h('div', { className: 'foot' },
+  side === 'W' && live() && !ui.show.up && h(Button, { className: 'btn alt', onClick: takeSeat }, 'Take the empty seat'),
+  h('p', { className: 'small', role: 'status' }, side === 'W' ? 'You’re in the audience' + (ui.crowd > 1 ? ' with ' + (ui.crowd - 1) + (ui.crowd > 2 ? ' others' : ' other') : '') : ui.crowd + ' watching')));
+const Stage = () => !game ? h('section', null, h('p', { id: 'say', 'aria-live': 'polite' }, ui.fault || 'Connecting'), ui.help && h('p', { className: 'small' }, ui.help)) : h(game.g === 'sudoku' ? (side === 'W' ? SudokuShow : Sudoku) : boardy(game) ? ChessGame : Ttt, { key: side + (game.puz || game.g + (game.round || '')) });
 const Chat = () => {
   const [text, setText] = React.useState(''), [room, setRoom] = React.useState({}), view = React.useRef(null), up = live();
   const open = o => { ui.chat = o; ui.unread = 0; ui.peek = ''; paint(); };
@@ -389,8 +526,8 @@ const Chat = () => {
     h(Dialog.Trigger, { className: 'talk', 'aria-label': ui.unread ? 'Chat, ' + ui.unread + ' new' : 'Chat' }, 'Chat', ui.unread > 0 && h('b', null, ui.unread > 9 ? '9+' : ui.unread)),
     h(Dialog.Portal, null, h(Dialog.Backdrop, { className: 'back thin' }), h(Dialog.Popup, { className: 'sheet', style: room },
       h('div', { className: 'info' }, h(Dialog.Title, null, 'Chat'), h(Dialog.Close, { className: 'btn alt' }, 'Close')),
-      h(ScrollArea.Root, { className: 'area' }, h(ScrollArea.Viewport, { className: 'view', ref: view }, h(ScrollArea.Content, null, h('div', { className: 'msgs', role: 'log', 'aria-label': 'Messages' }, chat.length ? chat.map((c, i) => h('p', { key: i, className: c.me ? 'me' : '' }, h('span', { className: 'sr' }, c.me ? 'You: ' : 'Friend: '), c.x)) : h('small', null, 'Say hi to your friend.')))), h(ScrollArea.Scrollbar, { className: 'bar' }, h(ScrollArea.Thumb, { className: 'thumb' }))),
-      h(Form, { className: 'row', onSubmit: e => { e.preventDefault(); if (sendChat(text)) setText(''); } }, h(Input, { className: 'inp', 'aria-label': 'Message', placeholder: up ? 'Message' : 'Your friend is away', maxLength: 300, autoComplete: 'off', enterKeyHint: 'send', value: text, onValueChange: v => setText(v) }), h(Button, { type: 'submit', className: 'btn', disabled: !up || !text.trim(), focusableWhenDisabled: true }, 'Send'))))),
+      h(ScrollArea.Root, { className: 'area' }, h(ScrollArea.Viewport, { className: 'view', ref: view }, h(ScrollArea.Content, null, h('div', { className: 'msgs', role: 'log', 'aria-label': 'Messages' }, chat.length ? chat.map((c, i) => h('p', { key: i, className: c.me ? 'me' : '' }, c.by ? h('small', null, c.by === 'a' ? 'Audience' : who(c.by)) : h('span', { className: 'sr' }, c.me ? 'You: ' : 'Friend: '), c.x)) : h('small', null, side === 'W' ? 'Say hi to the players.' : 'Say hi to your friend.')))), h(ScrollArea.Scrollbar, { className: 'bar' }, h(ScrollArea.Thumb, { className: 'thumb' }))),
+      h(Form, { className: 'row', onSubmit: e => { e.preventDefault(); if (sendChat(text)) setText(''); } }, h(Input, { className: 'inp', 'aria-label': 'Message', placeholder: up ? 'Message' : side === 'W' ? 'Reconnecting' : 'Your friend is away', maxLength: 300, autoComplete: 'off', enterKeyHint: 'send', value: text, onValueChange: v => setText(v) }), h(Button, { type: 'submit', className: 'btn', disabled: !up || !text.trim(), focusableWhenDisabled: true }, 'Send'))))),
     h('div', { role: 'status', className: 'peek' }, ui.peek && h(Button, { onClick: () => open(true) }, ui.peek)));
 };
 const App = () => {
