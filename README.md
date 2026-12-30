@@ -16,3 +16,7 @@ Personal bio page, served by a Cloudflare Worker. Each visitor can name a star o
 ## Deploy
 
     npx wrangler deploy
+
+## Game
+
+`play/` is a separate Worker for vishwa.cc/play: tic-tac-toe over WebRTC. A Durable Object room introduces the two browsers, then moves go directly between them. The game is kept in each player's browser. Deploy with `npx wrangler deploy` inside `play/`.
