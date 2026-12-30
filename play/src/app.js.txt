@@ -277,16 +277,77 @@ const goCount = (a, v, by) => {
 };
 const goPause = () => { if (side === 'X' && counting() && !game.ok && !game.dead) goShare({ dead: goDead(game.n, replay(game.m).cells(), 1).map(i => gname(game.n, i)).join(' ') }); };
 
+// ---------- backgammon. Each side counts its own points: 24 is furthest from home, 25 is the bar, 0 is off the board.
+// 'R63' is a roll, 'm5' moves a checker from point m (13) by 5. The first roll has one die each, and the higher die starts.
+const backgammon = s => {
+  const setup = () => { const a = Array(26).fill(0); a[24] = 2; a[13] = 5; a[8] = 3; a[6] = 5; return a; };
+  s = s || { t: 'w', w: setup(), b: setup(), dice: [], roll: [], by: '', turns: 0, played: 0, passed: false, trail: [], hits: 0 };
+  let list = null;
+  const foe = c => c === 'w' ? 'b' : 'w';
+  const can = (me, op, k, d) => {
+    if (!me[k] || (me[25] && k !== 25)) return false;
+    if (k > d) return op[25 - k + d] < 2;
+    for (let i = 7; i < 26; i++) if (me[i]) return false; // everyone has to be home before any can leave
+    for (let i = k + 1; k < d && i < 7; i++) if (me[i]) return false; // a die that's too big only takes off the furthest checker
+    return true;
+  };
+  const play = (me, op, k, d) => { const a = [...me], b = [...op], to = Math.max(0, k - d), hit = to > 0 && b[25 - to] === 1; a[k]--; a[to]++; if (hit) { b[25 - to] = 0; b[25]++; } return [a, b, hit]; };
+  const less = (dice, d) => { const i = dice.indexOf(d); return dice.filter((_, j) => j !== i); };
+  const most = (me, op, dice, seen) => { // how many of these dice can be used
+    const key = me + '/' + op + '/' + dice;
+    if (seen.has(key)) return seen.get(key);
+    let best = 0;
+    all: for (const d of new Set(dice)) for (let k = 25; k; k--) if (can(me, op, k, d)) { const [a, b] = play(me, op, k, d); best = Math.max(best, 1 + most(a, b, less(dice, d), seen)); if (best === dice.length) break all; }
+    seen.set(key, best);
+    return best;
+  };
+  const moves = () => { // you have to use as many dice as you can, and the higher one if only one fits
+    if (list) return list;
+    const me = s[s.t], op = s[foe(s.t)], seen = new Map(), out = [];
+    for (const d of [...new Set(s.dice)].sort()) for (let k = 25; k; k--) if (can(me, op, k, d)) { const [a, b] = play(me, op, k, d); out.push({ from: k, to: Math.max(0, k - d), die: d, n: 1 + most(a, b, less(s.dice, d), seen) }); }
+    const best = Math.max(0, ...out.map(x => x.n));
+    list = out.filter(x => x.n === best);
+    if (best === 1 && s.dice.length === 2) { const hi = Math.max(...list.map(x => x.die)); list = list.filter(x => x.die === hi); }
+    return list;
+  };
+  const winner = () => s.w[0] === 15 ? 'w' : s.b[0] === 15 ? 'b' : '';
+  const api = {
+    turn: () => s.t, winner, moves, at: (c, k) => s[c][k], pips: c => s[c].reduce((n, x, k) => n + x * k, 0),
+    rolled: () => s.dice.length > 0, get left() { return s.dice; }, get roll() { return s.roll; }, get by() { return s.by; }, get turns() { return s.turns; }, get played() { return s.played; }, get passed() { return s.passed; }, get trail() { return s.trail; },
+    worth: () => { const l = s[foe(winner())]; return l[0] ? 1 : l.slice(19).some(Boolean) ? 3 : 2; }, // nothing taken off counts double, or triple with a checker still far from home
+    peek: us => { const c = backgammon({ ...s, w: [...s.w], b: [...s.b] }); us.forEach(c.move); return c; },
+    move(u) {
+      if (winner()) throw Error('over');
+      if (/^R[1-6]{2}$/.test(u)) {
+        const a = +u[1], b = +u[2];
+        if (s.dice.length || (!s.turns && a === b)) throw Error('illegal');
+        if (!s.turns) s.t = a > b ? 'w' : 'b';
+        s.dice = a === b ? [a, a, a, a] : [a, b]; s.roll = [a, b]; s.by = s.t; s.turns++; s.played = 0; s.trail = []; s.passed = false;
+      } else {
+        const k = u.charCodeAt(0) - 96, d = +u[1];
+        if (u.length !== 2 || !moves().some(x => x.from === k && x.die === d)) throw Error('illegal');
+        const [a, b] = play(s[s.t], s[foe(s.t)], k, d);
+        s[s.t] = a; s[foe(s.t)] = b; s.dice = less(s.dice, d); s.played++; s.trail = [...s.trail, Math.max(0, k - d)];
+      }
+      list = null;
+      if (!winner() && !moves().length) { s.passed = !s.played; s.dice = []; s.t = foe(s.t); list = null; }
+    }
+  };
+  return api;
+};
+
 // ---------- the board games (chess rules come from chess.js; X and O are the two players, w says who moves first)
-const BOARDS = ['chess', 'checkers', 'reversi', 'go'], boardy = g => !!g && BOARDS.includes(g.g);
+const BOARDS = ['chess', 'checkers', 'reversi', 'go', 'backgammon'], boardy = g => !!g && BOARDS.includes(g.g);
+const UNITS = { go: '[a-s]{2}|--', backgammon: 'R[1-6]{2}|[a-y][1-6]' }; // how one move is written; the rest are squares, like e2e4
+const unit = g => UNITS[g] || '([a-h][1-8]){2}[qrbn]?', isMove = (g, u) => typeof u === 'string' && new RegExp('^(' + unit(g) + ')$').test(u), isMoves = (g, m) => typeof m === 'string' && m.length < 6000 && new RegExp('^((' + unit(g) + ')( (?=.)|$))*$').test(m);
 let Chess = null, seen = '~', brd = null, was = '', offer = '', asked = 0, inbox = Promise.resolve();
 const rules = import('https://cdn.jsdelivr.net/npm/chess.js@1.4.0/dist/esm/chess.js').then(m => !!(Chess = m.Chess), () => false);
 const NOCHESS = 'Chess couldn’t load. Check your connection and refresh.';
 const replay = (m, kind = kindOf(game)) => { // the position after these moves, or null if one is illegal
   if (m === seen && kind === was) return brd;
   const more = kind === was && seen !== '~' && m.startsWith(seen), from = more ? seen.length : 0;
-  if (!more) { brd = kind === 'checkers' ? checkers() : kind === 'reversi' ? reversi() : kind.startsWith('go') ? goBoard(+kind.slice(2)) : new Chess(); was = kind; }
-  try { for (const u of m.slice(from).split(' ')) if (u) brd.move(kind.startsWith('go') ? u : { from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }); } catch { seen = '~'; return null; }
+  if (!more) { brd = kind === 'checkers' ? checkers() : kind === 'reversi' ? reversi() : kind.startsWith('go') ? goBoard(+kind.slice(2)) : kind === 'backgammon' ? backgammon() : new Chess(); was = kind; }
+  try { for (const u of m.slice(from).split(' ')) if (u) brd.move(kind.startsWith('go') || UNITS[kind] ? u : { from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }); } catch { seen = '~'; return null; }
   seen = m;
   return brd;
 };
@@ -296,12 +357,21 @@ const result = () => { if (game.end) return game.end === 'draw' ? 'D' : other(ga
 const settled = () => { const w = result(); if (w && w !== 'D') party(); keep(); draw(); };
 const step = (u, who) => { if (result() || turnOf() !== who || counting()) return false; const m = (game.m + ' ' + u).trim(); if (!replay(m)) return false; game = { ...game, m }; offer = ''; settled(); goPause(); return true; };
 const finish = end => { if (result()) return; game = { ...game, end }; offer = ''; settled(); };
-const rematch = () => { const w = result(); if (!w) return; game = { ...game, w: other(game.w), m: '', end: '', round: game.round + 1, [w]: game[w] + 1, ...(game.g === 'go' ? { dead: '', ok: '', res: 0 } : {}) }; offer = ''; keep(); draw(); };
+const worth = () => { const c = game.end ? null : replay(game.m); return c && c.worth ? c.worth() : 1; };
+const rematch = () => { const w = result(); if (!w) return; game = { ...game, w: other(game.w), m: '', end: '', round: game.round + 1, [w]: game[w] + worth(), ...(game.g === 'go' ? { dead: '', ok: '', res: 0 } : {}) }; offer = ''; keep(); draw(); };
 const tell = (t, more) => send({ t, round: game.round, ...more });
+const throwDice = who => { // the host's browser rolls for both players
+  if (game.g !== 'backgammon' || result() || turnOf() !== who || replay(game.m).rolled()) return;
+  let a = dice(), b = dice();
+  while (!game.m && a === b) b = dice();
+  const n = game.m.length, u = 'R' + a + b;
+  if (step(u, who)) tell('mv', { u, n });
+};
 const chessMsg = m => {
   if (m.t === 'again' && m.round === game.round + 1) return rematch();
   if (m.round !== game.round) return;
-  if (m.t === 'mv' && typeof m.u === 'string' && (game.g === 'go' ? /^([a-s]{2}|--)$/ : /^([a-h][1-8]){2}[qrbn]?$/).test(m.u) && m.n === game.m.length) step(m.u, other(side));
+  if (m.t === 'mv' && isMove(game.g, m.u) && m.n === game.m.length) { const roll = game.g === 'backgammon' && m.u[0] === 'R'; if (!roll || side === 'O') step(m.u, roll ? turnOf() : other(side)); }
+  else if (m.t === 'roll') { if (side === 'X' && m.n === game.m.length) throwDice('O'); }
   else if (m.t === 'goc') { if (side === 'X' && game.g === 'go') goCount(m.a, m.v, 'O'); }
   else if (m.t === 'count') { const g = { ...game, dead: m.dead, ok: m.ok, res: m.res }; if (side === 'O' && game.g === 'go' && valid(g)) { game = clean(g); if (game.ok === 'XO') party(); keep(); draw(); } }
   else if (m.t === 'resign') finish('r' + other(side));
@@ -399,8 +469,8 @@ const valid = g => {
   if (!g || typeof g !== 'object') return false;
   if (g.g === 'ludo') return ludoOk(g);
   if (g.g === 'sudoku') return LEVELS.some(l => l.value === g.lv) && typeof g.puz === 'string' && /^[1-9.]{81}$/.test(g.puz) && ['round', 'X', 'O', 'tx', 'to'].every(k => count(g[k])) && solve(g.puz, 2).length === 1;
-  if (g.g === 'go') return [9, 13, 19].includes(g.n) && ['X', 'O'].includes(g.w) && ['', 'rX', 'rO'].includes(g.end) && ['round', 'X', 'O', 'D', 'res'].every(k => count(g[k])) && typeof g.m === 'string' && g.m.length < 6000 && /^(([a-s]{2}|--)( (?=.)|$))*$/.test(g.m) && typeof g.dead === 'string' && g.dead.length < 1100 && /^([a-s]{2}( (?=.)|$))*$/.test(g.dead) && ['', 'X', 'O', 'XO'].includes(g.ok) && !!replay(g.m, kindOf(g));
-  if (boardy(g)) return (g.g !== 'chess' || !!Chess) && ['X', 'O'].includes(g.w) && ['', 'draw', 'rX', 'rO'].includes(g.end) && ['round', 'X', 'O', 'D'].every(k => count(g[k])) && typeof g.m === 'string' && g.m.length < 6000 && /^(([a-h][1-8]){2}[qrbn]?( (?=.)|$))*$/.test(g.m) && !!replay(g.m, g.g);
+  if (g.g === 'go') return [9, 13, 19].includes(g.n) && ['X', 'O'].includes(g.w) && ['', 'rX', 'rO'].includes(g.end) && ['round', 'X', 'O', 'D', 'res'].every(k => count(g[k])) && isMoves('go', g.m) && typeof g.dead === 'string' && g.dead.length < 1100 && /^([a-s]{2}( (?=.)|$))*$/.test(g.dead) && ['', 'X', 'O', 'XO'].includes(g.ok) && !!replay(g.m, kindOf(g));
+  if (boardy(g)) return (g.g !== 'chess' || !!Chess) && ['X', 'O'].includes(g.w) && ['', 'draw', 'rX', 'rO'].includes(g.end) && ['round', 'X', 'O', 'D'].every(k => count(g[k])) && isMoves(g.g, g.m) && !!replay(g.m, g.g);
   return typeof g.b === 'string' && /^[XO.]{9}$/.test(g.b) && ['X', 'O'].includes(g.turn) && ['X', 'O'].includes(g.first) && ['X', 'O', 'D', 'seq'].every(k => count(g[k]));
 };
 const clean = g => g.g === 'ludo' ? ludoClean(g) : g.g === 'sudoku' ? { g: 'sudoku', lv: g.lv, puz: g.puz, round: g.round, X: g.X, O: g.O, tx: g.tx, to: g.to } : g.g === 'go' ? { g: 'go', n: g.n, w: g.w, m: g.m, end: g.end, round: g.round, X: g.X, O: g.O, D: g.D, dead: g.dead, ok: g.ok, res: g.res } : boardy(g) ? { g: g.g, w: g.w, m: g.m, end: g.end, round: g.round, X: g.X, O: g.O, D: g.D } : { g: 'ttt', b: g.b, turn: g.turn, first: g.first, X: g.X, O: g.O, D: g.D, seq: g.seq };
@@ -611,6 +681,7 @@ const Home = () => {
       h(Tabs.Panel, { value: 'checkers', className: 'panel' }, h('p', null, 'Jump over pieces to take them. If you can jump, you have to. Reach the far side to get a king.'), h(Button, { className: 'btn', onClick: () => host(newBoard('checkers')) }, 'Play with a friend')),
       h(Tabs.Panel, { value: 'reversi', className: 'panel' }, h('p', null, 'Trap your friend’s discs between yours to flip them. Most discs at the end wins.'), h(Button, { className: 'btn', onClick: () => host(newBoard('reversi')) }, 'Play with a friend')),
       h(Tabs.Panel, { value: 'go', className: 'panel' }, h('p', null, 'Surround empty space and capture stones with no room left. Most area wins, and white gets 6.5 extra for going second.'), h(Level, { value: gn, onChange: setGn, items: GOSIZE, label: 'Board size' }), h(Button, { className: 'btn', onClick: () => host(newGo(gn)) }, 'Play with a friend')),
+      h(Tabs.Panel, { value: 'backgammon', className: 'panel' }, h('p', null, 'Race all 15 checkers home and off the board. Land on a lone checker to send it back to the start.'), h(Button, { className: 'btn', onClick: () => host(newBoard('backgammon')) }, 'Play with a friend')),
       h(Tabs.Panel, { value: 'ludo', className: 'panel' }, h('p', null, 'For 2 to 10 players. The board grows an arm for each person, and computer players can fill in.'), h(Button, { className: 'btn', onClick: () => host(newLudo(myName() || 'Player 1')) }, 'Open a room')),
       h(Tabs.Panel, { value: 'sudoku', className: 'panel' }, h('p', null, 'You both get the same puzzle. First to finish wins. Or solve one on your own.'),
         h(Level, { value: lv, onChange: setLv }),
@@ -691,8 +762,11 @@ const Disc = ({ kind, t, c }) => h('svg', { viewBox: '0 0 40 40', className: 'di
 const Man = x => h(x.kind === 'chess' ? Piece : Disc, x);
 const called = (kind, x) => kind === 'chess' ? (x.color === 'w' ? 'white ' : 'black ') + NAMES[x.type] : kind === 'checkers' ? (x.color === 'w' ? 'red ' : 'white ') + (x.type === 'k' ? 'king' : 'piece') : (x.color === 'w' ? 'dark' : 'light') + ' disc';
 const Tally = ({ c, kind, col, name }) => h('div', { className: 'taken tally' }, h(Disc, { kind, t: 'm', c: col }), c.tally(col), h('small', null, name));
-const GAMES = [['ttt', 'Tic-tac-toe', () => h(Mark, { s: 'X' })], ['chess', 'Chess', () => h(Piece, { t: 'n', c: 'w' })], ['checkers', 'Checkers', () => h(Disc, { kind: 'checkers', t: 'k', c: 'w' })], ['reversi', 'Reversi', () => h('svg', { viewBox: '0 0 40 40', 'aria-hidden': true }, h('circle', { cx: 15, cy: 16, r: 12, fill: '#fff4ec' }), h('circle', { cx: 25, cy: 25, r: 12, fill: '#0a1f1f', stroke: '#ffdccf', strokeWidth: 1.5 }))], ['go', 'Go', () => h('svg', { viewBox: '0 0 40 40', 'aria-hidden': true }, h('rect', { x: 3, y: 3, width: 34, height: 34, rx: 6, fill: '#e9b978' }), h('path', { d: 'M12 3v34M28 3v34M3 12h34M3 28h34', stroke: '#6b431c', strokeWidth: 1.6 }), h('circle', { cx: 12, cy: 12, r: 7.500, fill: '#0a1f1f' }), h('circle', { cx: 28, cy: 28, r: 7.500, fill: '#fff' }), h('circle', { cx: 28, cy: 12, r: 7.500, fill: '#0a1f1f' }))], ['ludo', 'Ludo', () => h(Die, { v: 5 })], ['sudoku', 'Sudoku', () => h('svg', { viewBox: '0 0 40 40', 'aria-hidden': true }, h('path', { d: 'M5 5h30v30H5zM15 5v30M25 5v30M5 15h30M5 25h30', fill: 'none', stroke: '#7fd6c2', strokeWidth: 2.2 }), h('path', { d: 'M16 16h8v8h-8z', fill: '#ff6f52' }))]];
+const GAMES = [['ttt', 'Tic-tac-toe', () => h(Mark, { s: 'X' })], ['chess', 'Chess', () => h(Piece, { t: 'n', c: 'w' })], ['checkers', 'Checkers', () => h(Disc, { kind: 'checkers', t: 'k', c: 'w' })], ['reversi', 'Reversi', () => h('svg', { viewBox: '0 0 40 40', 'aria-hidden': true }, h('circle', { cx: 15, cy: 16, r: 12, fill: '#fff4ec' }), h('circle', { cx: 25, cy: 25, r: 12, fill: '#0a1f1f', stroke: '#ffdccf', strokeWidth: 1.5 }))], ['go', 'Go', () => h('svg', { viewBox: '0 0 40 40', 'aria-hidden': true }, h('rect', { x: 3, y: 3, width: 34, height: 34, rx: 6, fill: '#e9b978' }), h('path', { d: 'M12 3v34M28 3v34M3 12h34M3 28h34', stroke: '#6b431c', strokeWidth: 1.6 }), h('circle', { cx: 12, cy: 12, r: 7.500, fill: '#0a1f1f' }), h('circle', { cx: 28, cy: 28, r: 7.500, fill: '#fff' }), h('circle', { cx: 28, cy: 12, r: 7.500, fill: '#0a1f1f' }))], ['backgammon', 'Backgammon', () => h('svg', { viewBox: '0 0 40 40', 'aria-hidden': true }, h('rect', { x: 3, y: 3, width: 34, height: 34, rx: 6, fill: '#1b6b64' }), h('path', { d: 'M5 3h10l-5 20zM25 3h10l-5 20z', fill: '#ffdc9a' }), h('path', { d: 'M15 37h10l-5-20z', fill: '#7fd6c2' }), h('circle', { cx: 10, cy: 31, r: 5.5, fill: '#ff6f52' }), h('circle', { cx: 30, cy: 31, r: 5.5, fill: '#fff4ec' }))], ['ludo', 'Ludo', () => h(Die, { v: 5 })], ['sudoku', 'Sudoku', () => h('svg', { viewBox: '0 0 40 40', 'aria-hidden': true }, h('path', { d: 'M5 5h30v30H5zM15 5v30M25 5v30M5 15h30M5 25h30', fill: 'none', stroke: '#7fd6c2', strokeWidth: 2.2 }), h('path', { d: 'M16 16h8v8h-8z', fill: '#ff6f52' }))]];
 const Taken = ({ c, col }) => { const left = { p: 8, n: 2, b: 2, r: 2, q: 1 }; c.board().flat().forEach(x => { if (x && x.color === col && x.type !== 'k') left[x.type]--; }); return h('div', { className: 'taken' }, ['q', 'r', 'b', 'n', 'p'].flatMap(t => Array.from({ length: Math.max(0, left[t]) }, (_, i) => h(Piece, { key: t + i, t, c: col })))); };
+const Resign = ({ up }) => h(AlertDialog.Root, null, h(AlertDialog.Trigger, { className: 'btn alt', disabled: !up }, 'Resign'), h(AlertDialog.Portal, null, h(AlertDialog.Backdrop, { className: 'back' }), h(AlertDialog.Popup, { className: 'dlg' }, h(AlertDialog.Title, null, 'Resign this game?'), h(AlertDialog.Description, null, 'Your friend gets the win.'),
+            h('div', { className: 'tools two' }, h(AlertDialog.Close, { className: 'btn alt' }, 'Keep playing'), h(AlertDialog.Close, { className: 'btn', onClick: () => { tell('resign'); finish('r' + side); } }, 'Resign')))));
+const quit = w => side === 'W' ? who(other(w)) + ' resigned. ' + wins(w) : w === side ? they(other(side)) + ' resigned. You win!' : 'You resigned';
 const ChessGame = () => {
   const [at, setAt] = React.useState(''), [spot, setSpot] = React.useState(''), [promo, setPromo] = React.useState(''), grid = React.useRef(null);
   const c = replay(game.m), me = game.w === side || side === 'W' ? 'w' : 'b', foe = me === 'w' ? 'b' : 'w', w = result(), up = linked(), my = !w && up && turnOf() === side, check = c.inCheck(), kind = game.g, rev = kind === 'reversi', held = my && c.chain ? c.chain : at, must = kind === 'checkers' && my && c.must();
@@ -704,7 +778,7 @@ const ChessGame = () => {
     const i = squares.indexOf(focus), d = { ArrowLeft: i % 8 ? -1 : 0, ArrowRight: i % 8 < 7 ? 1 : 0, ArrowUp: i > 7 ? -8 : 0, ArrowDown: i < 56 ? 8 : 0 }[e.key];
     if (e.key === 'Escape') setAt(''); else if (d !== undefined) { e.preventDefault(); setSpot(squares[i + d]); grid.current.children[i + d].focus(); }
   };
-  const why = game.end === 'draw' ? (side === 'W' ? 'They agreed a draw' : 'You agreed a draw') : game.end ? (side === 'W' ? who(other(w)) + ' resigned. ' + wins(w) : w === side ? they(other(side)) + ' resigned. You win!' : 'You resigned') : !w ? '' : kind !== 'chess' ? (w === 'D' ? 'It’s a draw' : (rev ? (w === side ? 'You win' : wins(w)) : wins(w)) + (rev ? ' ' + Math.max(c.tally('w'), c.tally('b')) + ' to ' + Math.min(c.tally('w'), c.tally('b')) : '')) : w !== 'D' ? 'Checkmate. ' + wins(w) : c.isStalemate() ? 'Stalemate. It’s a draw' : c.isInsufficientMaterial() ? 'Draw. Not enough pieces to win' : c.isThreefoldRepetition() ? 'Draw. Same position three times' : 'Draw. Fifty moves without progress';
+  const why = game.end === 'draw' ? (side === 'W' ? 'They agreed a draw' : 'You agreed a draw') : game.end ? quit(w) : !w ? '' : kind !== 'chess' ? (w === 'D' ? 'It’s a draw' : (rev ? (w === side ? 'You win' : wins(w)) : wins(w)) + (rev ? ' ' + Math.max(c.tally('w'), c.tally('b')) + ' to ' + Math.min(c.tally('w'), c.tally('b')) : '')) : w !== 'D' ? 'Checkmate. ' + wins(w) : c.isStalemate() ? 'Stalemate. It’s a draw' : c.isInsufficientMaterial() ? 'Draw. Not enough pieces to win' : c.isThreefoldRepetition() ? 'Draw. Same position three times' : 'Draw. Fifty moves without progress';
   const Player = s => h('div', { className: !w && turnOf() === s ? 'on' : '' }, h(Pal, { s }, h(Man, { kind, t: kind === 'chess' ? 'k' : 'm', c: game.w === s ? 'w' : 'b' })), h('span', null, h('small', null, who(s)), h('b', null, game[s] + (w === s ? 1 : 0))));
   const draws = game.D + (w === 'D' ? 1 : 0);
   return h('section', { className: 'chess' }, h('div', { className: 'score' }, Player('X'), h('small', null, draws ? draws + (draws === 1 ? ' draw' : ' draws') : 'vs'), Player('O')),
@@ -720,8 +794,7 @@ const ChessGame = () => {
     side === 'W' ? null : w ? up && h(Button, { className: 'btn', onClick: () => { rematch(); send({ t: 'again', round: game.round }); } }, 'Play again')
       : offer && offer !== side ? h('div', { className: 'tools two' }, h('p', null, 'Your friend offers a draw'), h(Button, { className: 'btn', onClick: () => { tell('agree'); finish('draw'); } }, 'Accept'), h(Button, { className: 'btn alt', onClick: () => { tell('decline'); offer = ''; paint(); } }, 'Decline'))
       : h('div', { className: 'tools two' }, h(Button, { className: 'btn alt', disabled: !up || offer === side, focusableWhenDisabled: true, onClick: () => { offer = side; asked = game.round; tell('offer'); paint(); } }, offer === side ? 'Draw offered' : 'Offer draw'),
-        h(AlertDialog.Root, null, h(AlertDialog.Trigger, { className: 'btn alt', disabled: !up }, 'Resign'), h(AlertDialog.Portal, null, h(AlertDialog.Backdrop, { className: 'back' }), h(AlertDialog.Popup, { className: 'dlg' }, h(AlertDialog.Title, null, 'Resign this game?'), h(AlertDialog.Description, null, 'Your friend gets the win.'),
-          h('div', { className: 'tools two' }, h(AlertDialog.Close, { className: 'btn alt' }, 'Keep playing'), h(AlertDialog.Close, { className: 'btn', onClick: () => { tell('resign'); finish('r' + side); } }, 'Resign')))))),
+        h(Resign, { up })),
     h(Dialog.Root, { open: !!promo && my, onOpenChange: o => { if (!o) setPromo(''); } }, h(Dialog.Portal, null, h(Dialog.Backdrop, { className: 'back' }), h(Dialog.Popup, { className: 'dlg' }, h(Dialog.Title, null, 'Promote your pawn'), h('div', { className: 'promo' }, ['q', 'r', 'b', 'n'].map(t => h(Button, { key: t, className: 'csq dk', 'aria-label': NAMES[t], onClick: () => go(promo + t) }, h(Piece, { t, c: me }))))))));
 };
 const SudokuShow = () => { // the audience sees the puzzle and the race, never anyone's answers
@@ -739,7 +812,7 @@ const GoGame = () => {
   const tap = i => { setSpot(i); if (tally) { if (up && side !== 'W' && !w && c.at(i)) goCount('mark', i, side); } else if (my && c.can(i)) { if (sure && at !== i) setAt(i); else go(gname(n, i)); } else setAt(-1); };
   const keys = e => { const d = { ArrowLeft: focus % n ? -1 : 0, ArrowRight: focus % n < n - 1 ? 1 : 0, ArrowUp: focus >= n ? -n : 0, ArrowDown: focus < n * (n - 1) ? n : 0 }[e.key]; if (d !== undefined) { e.preventDefault(); setSpot(focus + d); grid.current.children[focus + d].focus(); } };
   const moves = game.m.split(' '), passed = !tally && moves.at(-1) === '--', half = x => String(x).replace('.5', '½');
-  const why = game.end && w ? (side === 'W' ? who(other(w)) + ' resigned. ' + wins(w) : w === side ? they(other(side)) + ' resigned. You win!' : 'You resigned') : w ? (w === side ? 'You win' : wins(w)) + ' by ' + half(Math.abs(score.black - score.white)) : '';
+  const why = game.end && w ? quit(w) : w ? (w === side ? 'You win' : wins(w)) + ' by ' + half(Math.abs(score.black - score.white)) : '';
   const said = tally && !w && (game.ok.includes(side) ? 'Waiting for your friend to agree' : side === 'W' ? 'They’re counting the score' : 'Tap any dead stones, then agree');
   const Player = s => h('div', { className: !w && !tally && turnOf() === s ? 'on' : '' }, h(Pal, { s }, h('i', { className: 'stone ' + (s === black ? 'kb' : 'kw') })), h('span', null, h('small', null, who(s)), h('b', null, game[s] + (w === s ? 1 : 0))));
   const line = (s, v) => h('div', { className: 'taken tally' }, h('i', { className: 'stone ' + (s === black ? 'kb' : 'kw') }), h('span', null, score ? half(s === black ? score.black : score.white) + ' points' : (v = c.took(s === black ? 1 : 2)) + ' captured'), h('small', null, who(s)));
@@ -759,9 +832,45 @@ const GoGame = () => {
       : tally ? h('div', { className: 'tools two' }, h(Button, { className: 'btn', disabled: !up || game.ok.includes(side), focusableWhenDisabled: true, onClick: () => goCount('ok', game.dead, side) }, game.ok.includes(side) ? 'Agreed' : 'Agree'), h(Button, { className: 'btn alt', disabled: !up, focusableWhenDisabled: true, onClick: () => goCount('on', 0, side) }, 'Keep playing'))
       : h(React.Fragment, null, sure && h(Button, { className: 'btn', disabled: !my || at < 0, focusableWhenDisabled: true, onClick: () => go(gname(n, at)) }, 'Place stone'),
         h('div', { className: 'tools two' }, h(Button, { className: 'btn alt', disabled: !my, focusableWhenDisabled: true, onClick: () => go('--') }, 'Pass'),
-          h(AlertDialog.Root, null, h(AlertDialog.Trigger, { className: 'btn alt', disabled: !up }, 'Resign'), h(AlertDialog.Portal, null, h(AlertDialog.Backdrop, { className: 'back' }), h(AlertDialog.Popup, { className: 'dlg' }, h(AlertDialog.Title, null, 'Resign this game?'), h(AlertDialog.Description, null, 'Your friend gets the win.'),
-            h('div', { className: 'tools two' }, h(AlertDialog.Close, { className: 'btn alt' }, 'Keep playing'), h(AlertDialog.Close, { className: 'btn', onClick: () => { tell('resign'); finish('r' + side); } }, 'Resign')))))),
+          h(Resign, { up })),
         h('p', { className: 'small' }, 'Pass when there’s nothing left to gain. Two passes in a row end the game.')));
+};
+const BackGame = () => {
+  const [at, setAt] = React.useState(0), [plan, setPlan] = React.useState({ m: '', us: [] });
+  const real = replay(game.m), w = result(), up = linked(), self = side === 'W' ? game.w : side, rival = other(self), me = game.w === self ? 'w' : 'b', foe = me === 'w' ? 'b' : 'w', my = !w && up && side !== 'W' && turnOf() === side;
+  // moves stay on my screen, where they can be undone, until I tap Done
+  const us = plan.m === game.m ? plan.us : [], busy = my && real.rolled(), c = busy && us.length ? real.peek(us) : real, open = busy && c.rolled() && !c.winner(), sure = busy && !open;
+  const ms = open ? c.moves() : [], stuck = open && c.at(me, 25) > 0, held = stuck ? 25 : at, from = new Set(ms.map(x => x.from)), to = new Map(ms.filter(x => x.from === held).reverse().map(x => [x.to, x]));
+  const play = x => { setPlan({ m: game.m, us: [...us, String.fromCharCode(96 + x.from) + x.die] }); setAt(0); };
+  const tap = k => { if (to.has(k)) return play(to.get(k)); const mine1 = ms.filter(x => x.from === k); if (new Set(mine1.map(x => x.to)).size === 1) play(mine1[0]); else setAt(mine1.length && at !== k ? k : 0); };
+  const done = () => { if (!live()) return; for (const u of us) { const n = game.m.length; if (step(u, side)) tell('mv', { u, n }); } setAt(0); };
+  const roll = () => { if (side === 'X') throwDice('X'); else send({ t: 'roll', round: game.round, n: game.m.length }); };
+  const kind = s => (game.w === s ? 'red' : 'white'), n = w ? worth() : 0, whose = real.by === me ? self : rival;
+  const why = game.end && w ? quit(w) : w ? (w === side ? 'You win' : wins(w)) + (n > 1 ? (n === 2 ? ', and it counts double' : ', and it counts triple') : '') + '!' : '';
+  const note = real.passed ? (whose === side ? 'You' : they(whose)) + ' rolled ' + real.roll.join(' and ') + ' and can’t move. ' : real.turns === 1 && !real.played ? (whose === side ? 'You rolled higher and start. ' : they(whose) + ' rolled higher and starts. ') : '';
+  const said = !real.turns ? (my ? 'Roll to see who starts' : 'Waiting for ' + (side === 'W' ? they(turnOf()) : 'your friend') + ' to roll') : !my ? note + turns(turnOf()) : !busy ? note + 'Your turn. Tap Roll' : sure ? 'Tap Done to finish your turn' : stuck ? note + 'Tap a marked point to bring your checker back' : at ? 'Now tap where it goes' : note + 'Tap a checker to move it';
+  const Player = s => h('div', { className: !w && turnOf() === s ? 'on' : '' }, h(Pal, { s }, h(Disc, { kind: 'checkers', t: 'm', c: game.w === s ? 'w' : 'b' })), h('span', null, h('small', null, who(s)), h('b', null, game[s] + (w === s ? n : 0))));
+  const stack = (col, x, seen) => Array.from({ length: Math.min(x, 5) }, (_, i) => h('span', { key: i, className: 'chk1' }, h(Disc, { kind: 'checkers', t: 'm', c: col }), i === Math.min(x, 5) - 1 && (x > 5 ? h('b', null, x) : seen && h('i'))));
+  const point = k => {
+    const a = c.at(me, k), b = c.at(foe, 25 - k), col = a ? me : foe, x = a || b, hit = to.has(k), seen = !busy && real.trail.includes(real.by === me ? k : 25 - k) && real.by === col;
+    return h(Button, { key: k, className: 'pnt ' + (k > 12 ? 'top' : 'low') + (k % 2 ? ' odd' : '') + (hit ? ' hit' : k === at ? ' pick' : from.has(k) && !at && !stuck ? ' can' : ''), 'data-pt': k, disabled: !hit && !from.has(k), 'aria-label': 'Point ' + k + ', ' + (x ? x + ' ' + kind(a ? self : rival) : 'empty') + (hit ? ', move here' : ''), onClick: () => tap(k) }, stack(col, x, seen));
+  };
+  const rail = (col, s) => h('div', { className: 'rail ' + (s === self ? 'low' : 'top'), role: 'img', 'aria-label': c.at(col, 25) + ' ' + kind(s) + ' waiting to come back' }, stack(col, c.at(col, 25)));
+  const row = (a, step1) => Array.from({ length: 6 }, (_, i) => point(a + i * step1));
+  const Home1 = (s, col) => h(s === self ? Button : 'div', { className: 'taken tally off' + (s === self && to.has(0) ? ' hit' : ''), ...(s === self ? { disabled: !to.has(0), onClick: () => tap(0), 'aria-label': c.at(col, 0) + ' of your checkers are off the board' + (to.has(0) ? ', take this one off' : '') } : {}) }, h(Disc, { kind: 'checkers', t: 'm', c: col }), h('span', null, s === self && to.has(0) ? 'Tap to take it off' : c.at(col, 0) + ' of 15 off'), h('small', null, c.pips(col) + ' steps to go'));
+  const faces = real.roll.length ? (real.roll[0] === real.roll[1] ? [0, 1, 2, 3].map(i => [real.roll[0], i >= c.left.length || !real.rolled()]) : real.roll.map(v => [v, !real.rolled() || !c.left.includes(v)])) : [];
+  return h('section', { className: 'chess' }, h('div', { className: 'score' }, Player('X'), h('small', null, 'vs'), Player('O')),
+    h('p', { id: 'say', 'aria-live': 'polite' }, ui.fault || why || (!up ? waiting() : said)),
+    Home1(rival, foe),
+    h('div', { id: 'bg', role: 'group', 'aria-label': 'Backgammon board' }, row(13, 1), rail(foe, rival), row(19, 1),
+      h('div', { className: 'mid' }, h('div', { className: 'thrown n' + faces.length, role: 'img', 'aria-label': real.roll.length ? 'Dice: ' + real.roll.join(' and ') : 'No dice yet' }, faces.map(([v, used], i) => h('span', { key: real.turns + '-' + i, className: 'spin' + (used ? ' used' : '') }, h(Die, { v, hue: !real.played && real.turns === 1 ? (i ? '#fff4ec' : '#ff8f73') : real.by === 'w' ? '#ff8f73' : '#fff4ec' })))),
+        busy ? h(React.Fragment, null, h(Button, { className: 'btn alt', disabled: !us.length, focusableWhenDisabled: true, onClick: () => { setPlan({ m: game.m, us: us.slice(0, -1) }); setAt(0); } }, 'Undo'), h(Button, { className: 'btn', disabled: !sure, focusableWhenDisabled: true, onClick: done }, 'Done'))
+          : my && h(Button, { className: 'btn', onClick: roll }, 'Roll')),
+      row(12, -1), rail(me, self), row(6, -1)),
+    Home1(self, me),
+    ui.help && h('p', { className: 'small' }, ui.help),
+    side === 'W' ? null : w ? up && h(Button, { className: 'btn', onClick: () => { rematch(); send({ t: 'again', round: game.round }); } }, 'Play again')
+      : h(Resign, { up }));
 };
 const HUES = ['#ff5b4d', '#3fbf6b', '#ffc93c', '#4b93ff', '#b874ff', '#ff9430', '#ff86c8', '#2fd0d0', '#bd8a5e', '#dfe7ec'];
 const PIPS = [[], [4], [0, 8], [0, 4, 8], [0, 2, 6, 8], [0, 2, 4, 6, 8], [0, 2, 3, 5, 6, 8]];
@@ -841,7 +950,7 @@ const LudoRoom = () => { // keep the screen awake while playing
 const Play = () => h(React.Fragment, null, h(Stage), game && !isLudo() && mode === 'room' && (side === 'W' || ui.crowd > 0) && h('div', { className: 'foot' },
   side === 'W' && live() && !ui.show.up && h(Button, { className: 'btn alt', onClick: takeSeat }, 'Take the empty seat'),
   h('p', { className: 'small', role: 'status' }, side === 'W' ? 'You’re in the audience' + (ui.crowd > 1 ? ' with ' + (ui.crowd - 1) + (ui.crowd > 2 ? ' others' : ' other') : '') : ui.crowd + ' watching')));
-const Stage = () => !game ? h('section', null, h('p', { id: 'say', 'aria-live': 'polite' }, ui.fault || 'Connecting'), ui.help && h('p', { className: 'small' }, ui.help)) : h(isLudo() ? LudoRoom : game.g === 'sudoku' ? (side === 'W' ? SudokuShow : Sudoku) : game.g === 'go' ? GoGame : boardy(game) ? ChessGame : Ttt, { key: isLudo() ? 'ludo' : side + (game.puz || game.g + (game.round || '')) });
+const Stage = () => !game ? h('section', null, h('p', { id: 'say', 'aria-live': 'polite' }, ui.fault || 'Connecting'), ui.help && h('p', { className: 'small' }, ui.help)) : h(isLudo() ? LudoRoom : game.g === 'sudoku' ? (side === 'W' ? SudokuShow : Sudoku) : game.g === 'go' ? GoGame : game.g === 'backgammon' ? BackGame : boardy(game) ? ChessGame : Ttt, { key: isLudo() ? 'ludo' : side + (game.puz || game.g + (game.round || '')) });
 const Chat = () => {
   const [text, setText] = React.useState(''), [room, setRoom] = React.useState({}), view = React.useRef(null), up = reach();
   const open = o => { ui.chat = o; ui.unread = 0; ui.peek = ''; paint(); };
