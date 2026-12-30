@@ -5,13 +5,13 @@
 <title>Vishwa</title>
 <meta name="description" content="Vishwa's small corner of the universe.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;600&family=Rozha+One&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anek+Devanagari:wdth,wght@75..125,300..800&family=Rozha+One&display=swap">
 <style>
 :root{--night:#06302f;--deep:#042221;--coral:#ff6f52;--blush:#ffdccf;--sea:#7fd6c2;--ink:#3a120b}
 *{box-sizing:border-box;min-width:0}
 html{scroll-behavior:smooth}
-body{margin:0;color-scheme:dark;background:var(--night);color:var(--blush);font:17px/1.6 Mukta,system-ui,sans-serif;overflow-x:clip}
-h1,h2,h3{font-family:"Rozha One",Georgia,serif;font-weight:400;line-height:1.05;margin:0;text-wrap:balance}
+body{margin:0;color-scheme:dark;background:var(--night);color:var(--blush);font:17px/1.6 "Anek Devanagari",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Anek Devanagari",system-ui,sans-serif;font-weight:600;font-stretch:115%;letter-spacing:-.02em;line-height:1.05;margin:0;text-wrap:balance}
 h2{font-size:clamp(32px,5vw,46px)}
 p{margin:0;max-width:60ch}
 a{color:inherit}
@@ -41,7 +41,7 @@ nav div{display:flex;gap:22px}
 @media(max-width:700px){#orbit ul{grid-template-columns:minmax(0,1fr);gap:26px}#orbit li{display:grid;grid-template-columns:96px minmax(0,1fr);gap:18px;align-items:center}#orbit svg{margin:0}}
 .pl{appearance:none;background:none;border:0;padding:0;margin:0;cursor:pointer;display:block;width:min(100%,210px);border-radius:50%;transition:transform .25s}.pl:hover{transform:scale(1.05)}.pl:active{transform:scale(.95)}.pl:focus-visible{outline:3px solid var(--sea);outline-offset:4px}.pl.go svg{animation:hop .7s}@keyframes hop{40%{transform:translateY(-12px) rotate(14deg)}}#orbit .n{color:var(--sea);font-weight:600;margin-top:6px}
 #total{display:inline-flex;align-items:center;min-height:44px;margin-top:8px;font-weight:600;color:var(--sea);text-underline-offset:4px}#total[hidden]{display:none}
-#near g[data-n]{cursor:pointer}#near text{font:600 16px Mukta,system-ui,sans-serif;fill:#ffdccf;stroke:#042221;stroke-width:5px;stroke-linejoin:round;paint-order:stroke;text-anchor:middle}#near .me text{fill:#7fd6c2}
+#near g[data-n]{cursor:pointer}#near text{font:600 16px "Anek Devanagari",system-ui,sans-serif;fill:#ffdccf;stroke:#042221;stroke-width:5px;stroke-linejoin:round;paint-order:stroke;text-anchor:middle}#near .me text{fill:#7fd6c2}
 .tw{animation:tw 3.5s ease-in-out infinite alternate}@keyframes tw{from{opacity:.65}}
 .go2{font:inherit;font-weight:600;min-height:46px;padding:0 20px;border:0;border-radius:8px;background:var(--sea);color:var(--deep);cursor:pointer}
 .go2:focus-visible,#map button:focus-visible,#sky button:focus-visible{outline:3px solid var(--blush);outline-offset:3px}
@@ -61,7 +61,7 @@ nav div{display:flex;gap:22px}
 #cv{display:block;width:100%;height:100%;touch-action:none;cursor:grab}
 #map div{position:absolute;left:16px;right:16px;display:flex;gap:10px;align-items:center;pointer-events:none}
 #map .top{top:14px;justify-content:space-between}#map .low{bottom:calc(18px + env(safe-area-inset-bottom,0px));justify-content:center}
-#map button{pointer-events:auto;font:600 17px Mukta,system-ui,sans-serif;min-width:48px;min-height:48px;padding:0 16px;border:0;border-radius:8px;background:var(--blush);color:var(--ink);cursor:pointer}
+#map button{flex:none;pointer-events:auto;font:600 17px "Anek Devanagari",system-ui,sans-serif;min-width:48px;min-height:48px;padding:0 16px;border:0;border-radius:8px;background:var(--blush);color:var(--ink);cursor:pointer}
 #who{margin:0;text-shadow:0 0 6px #042221,0 0 6px #042221}
 .live>svg,.live>#cv{display:none!important}.uni{position:absolute;inset:0;overflow:hidden;touch-action:pan-y;cursor:grab;outline:0}#map .uni{touch-action:none}.uni:active{cursor:grabbing}.uni canvas{position:absolute;inset:0;width:100%!important;height:100%!important}
 .hero.live{min-height:min(100svh,960px)}.live .hi{pointer-events:none;text-shadow:0 0 14px #031b1b,0 0 5px #031b1b}.live .hi a,.live .hi button{pointer-events:auto}.live .go2{text-shadow:none}
@@ -69,30 +69,20 @@ nav div{display:flex;gap:22px}
 #hello{background:var(--blush);color:var(--ink);padding-block:clamp(48px,7vw,88px)}
 #hello ul{list-style:none;padding:0;margin:28px 0 20px;border-top:2px solid}
 #hello li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 20px;padding:14px 0;border-bottom:2px solid;font-size:19px}
-#hello b{font:26px/1.2 "Rozha One",serif}
+#hello b{font:600 24px/1.2 "Anek Devanagari",sans-serif;font-stretch:115%}
 footer{background:var(--deep);padding-block:26px}
 </style>
 </head>
 <body>
 <header class="hero">
 <svg viewBox="0 0 1200 820" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
-<defs>
-<linearGradient id="p" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff9a7c"/><stop offset="1" stop-color="#e84f3a"/></linearGradient>
-<clipPath id="c"><circle cx="600" cy="640" r="215"/></clipPath>
-<clipPath id="f"><rect x="0" y="640" width="1200" height="300"/></clipPath>
-</defs>
-<g id="stars" fill="#ffdccf"></g>
-<circle cx="600" cy="640" r="330" fill="none" stroke="#7fd6c2" stroke-opacity=".3" stroke-width="1.5"/>
-<g class="moon"><circle cx="600" cy="310" r="24" fill="#ffdccf"/><path d="M600 334a24 24 0 0 0 20-37a26 26 0 0 1-33 33a24 24 0 0 0 13 4z" fill="#e0a898"/></g>
-<g transform="rotate(-9 600 640)"><g id="ring" fill="none"><ellipse cx="600" cy="640" rx="335" ry="58" stroke="#7fd6c2" stroke-width="20"/><ellipse cx="600" cy="640" rx="372" ry="70" stroke="#ffdccf" stroke-width="5"/></g></g>
-<circle cx="600" cy="640" r="215" fill="url(#p)"/>
-<g clip-path="url(#c)">
-<path d="M370 540q120-44 240-8t230-18v34q-110 44-230 16t-240 14z" fill="#ffb59c" opacity=".75"/>
-<path d="M370 690q130 34 250 4t220 18v40q-110-30-220 0t-250-10z" fill="#c93a2c" opacity=".6"/>
-<path d="M740 400a260 260 0 0 1-60 450h200V400z" fill="#8f2119" opacity=".45"/>
-<ellipse cx="510" cy="620" rx="40" ry="17" fill="#ffd0bd" opacity=".8"/>
-</g>
-<g transform="rotate(-9 600 640)"><g clip-path="url(#f)"><use href="#ring"/></g></g>
+<defs><radialGradient id="g"><stop offset=".35" stop-color="#ff6f52" stop-opacity=".5"/><stop offset="1" stop-color="#ff6f52" stop-opacity="0"/></radialGradient>
+<linearGradient id="p"><stop offset="0" stop-color="#fff1e6"/><stop offset="1" stop-color="#ff6f52"/></linearGradient>
+<clipPath id="f"><rect x="0" y="620" width="1200" height="300"/></clipPath></defs>
+<circle cx="600" cy="620" r="330" fill="url(#g)"/>
+<g transform="rotate(-9 600 620)"><g id="ring" fill="none"><ellipse cx="600" cy="620" rx="330" ry="46" stroke="url(#p)" stroke-width="34"/></g></g>
+<circle cx="600" cy="620" r="140" stroke="url(#p)" stroke-width="16"/>
+<g transform="rotate(-9 600 620)"><g clip-path="url(#f)"><use href="#ring"/></g></g>
 <g id="near"></g>
 </svg>
 <div class="wrap">
@@ -135,11 +125,6 @@ footer{background:var(--deep);padding-block:26px}
 <div class="top"><p id="who" aria-live="polite"></p><button id="mx" type="button">Close</button></div>
 <div class="low"><button id="zo" type="button" aria-label="Zoom out">−</button><button id="ms" type="button">My star</button><button id="zi" type="button" aria-label="Zoom in">+</button><button id="sp" type="button" aria-label="Speed of time, 1 times">1×</button></div></dialog>
 <script>
-{
-let s=7,h='';const r=()=>(s=s*16807%2147483647)/2147483647;r();r();
-for(let i=0;i<110;i++)h+='<circle cx="'+(r()*1200).toFixed()+'" cy="'+(r()*760).toFixed()+'" r="'+(.7+r()*1.8).toFixed(1)+'" opacity="'+(.3+r()*.6).toFixed(2)+'"/>';
-document.getElementById('stars').innerHTML=h;
-}
 {
 const $=i=>document.getElementById(i),get=k=>{try{return localStorage.getItem(k)}catch{return null}},set=(k,v)=>{try{localStorage.setItem(k,v);return true}catch{return false}};
 const api=async(path,body)=>{const r=await fetch(path,body?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}:{});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Something went wrong');return d};
@@ -196,23 +181,21 @@ const size=()=>{const d=Math.min(devicePixelRatio||1,2);W=cv.clientWidth||1;H=cv
 const zoomAt=(px,py,f)=>{trip=null;const z=clampZ(cam.z*f);cam.x+=(px-W/2)*(1/cam.z-1/z);cam.y+=(py-H/2)*(1/cam.z-1/z);cam.z=z};
 const go=(x,y,z)=>{if(still.matches)Object.assign(cam,{x,y,z});else trip={t:performance.now(),a:{...cam},b:{x,y,z}}};
 const visit=n=>{const r=all().find(r=>r.n===n);if(!r)return;const p=pos(n);if(uni)uni.fly(n);else go(p[0],p[1],5);$('who').textContent=label(r)+(r.name?', visitor '+n.toLocaleString():'')+(r.name&&me&&n===me.n?' (you)':'')};
-const dust=Array.from({length:180},(_,i)=>[(i*.618034)%1,(i*.754878)%1,.5+(i%5)*.3,.1+(i%4)*.09]);
 const dot=(x,y,r,c,al)=>{cx.globalAlpha=al;cx.fillStyle=c;cx.beginPath();cx.arc(x,y,r,0,7);cx.fill();cx.globalAlpha=1};
 const frame=now=>{
 if(trip){const t=Math.min((now-trip.t)/1500,1),e=t<.5?4*t*t*t:1-Math.pow(2-2*t,3)/2,A=trip.a,B=trip.b;cam.x=A.x+(B.x-A.x)*e;cam.y=A.y+(B.y-A.y)*e;cam.z=A.z*Math.pow(B.z/A.z,e);if(t>=1)trip=null}
 const z=cam.z,sx=x=>(x-cam.x)*z+W/2,sy=y=>(y-cam.y)*z+H/2,tm=still.matches?0:now;
 cx.fillStyle='#042221';cx.fillRect(0,0,W,H);
-for(const d of dust)dot(((d[0]*W-cam.x*d[3])%W+W)%W,((d[1]*H-cam.y*d[3])%H+H)%H,d[2],'#ffdccf',.45);
-const X=sx(0),Y=sy(0),R=70*z;if(X>-3*R&&X<W+3*R&&Y>-3*R&&Y<H+3*R){const ring=(f,t)=>{cx.strokeStyle='#7fd6c2';cx.lineWidth=7*z;cx.beginPath();cx.ellipse(X,Y,R*1.55,R*.28,-.16,f,t);cx.stroke()};ring(Math.PI,2*Math.PI);dot(X,Y,R,'#ff6f52',1);ring(0,Math.PI)}
+const X=sx(0),Y=sy(0),R=70*z;if(X>-3*R&&X<W+3*R&&Y>-3*R&&Y<H+3*R){const ring=(f,t)=>{cx.strokeStyle='#ff9a7c';cx.lineWidth=9*z;cx.beginPath();cx.ellipse(X,Y,R*1.55,R*.28,-.16,f,t);cx.stroke()};ring(Math.PI,2*Math.PI);dot(X,Y,R*1.06,'#ffdccf',1);dot(X,Y,R,'#000',1);ring(0,Math.PI)}
 cx.textAlign='center';cx.lineJoin='round';const list=all(),names=z>.8||list.length<40;
 for(const r of list){const p=pos(r.n),x=sx(p[0]),y=sy(p[1]);if(x<-120||x>W+120||y<-120||y>H+120)continue;
 const s=spec(r.n),own=me&&r.n===me.n,q=Math.max(3.5,s.size*Math.pow(z,.8)),g=.8+.2*Math.sin(tm/900+s.ph);
 dot(x,y,q*1.9*g,s.col,.1);dot(x,y,q*1.35,s.col,.14);
 cx.globalAlpha=.7+.3*g;cx.fillStyle=s.col;cx.beginPath();pts(s,q).forEach((c,i)=>i?cx.lineTo(x+c[0],y+c[1]):cx.moveTo(x+c[0],y+c[1]));cx.fill();cx.globalAlpha=1;
 if(s.moon){const t=tm/2500+s.ph;dot(x+Math.cos(t)*q*1.5,y+Math.sin(t)*q*1.5,Math.max(1,q*.13),s.col,1)}
-if(names||own){cx.font='600 '+Math.min(24,14+z*1.6)+'px Mukta,system-ui,sans-serif';const ty=y+q*1.5+18;cx.strokeStyle='#042221';cx.lineWidth=5;const t=label(r)+(own&&r.name?' (you)':'');cx.strokeText(t,x,ty);cx.fillStyle=own?'#7fd6c2':'#ffdccf';cx.fillText(t,x,ty)}}
+if(names||own){cx.font='600 '+Math.min(24,14+z*1.6)+'px "Anek Devanagari",system-ui,sans-serif';const ty=y+q*1.5+18;cx.strokeStyle='#042221';cx.lineWidth=5;const t=label(r)+(own&&r.name?' (you)':'');cx.strokeText(t,x,ty);cx.fillStyle=own?'#7fd6c2':'#ffdccf';cx.fillText(t,x,ty)}}
 raf=requestAnimationFrame(frame)};
-const open=n=>{if(!map.open){map.showModal();if(uni)uni.mount(map,true)}if(uni){if(n)visit(n);else $('who').textContent='Drag to look around, pinch or scroll to zoom. Zoom right out to see the galaxy.';return}size();const fit=Math.min(W,H)/2/(85*Math.sqrt(total+5)+70);Object.assign(cam,{x:0,y:0,z:clampZ(Math.min(fit,1.2))});trip=null;
+const open=n=>{if(!map.open){map.showModal();if(uni)uni.mount(map,true)}if(uni){if(n)visit(n);else $('who').textContent='Drag to look around, pinch or scroll to zoom.';return}size();const fit=Math.min(W,H)/2/(85*Math.sqrt(total+5)+70);Object.assign(cam,{x:0,y:0,z:clampZ(Math.min(fit,1.2))});trip=null;
 $('who').textContent='Pinch, scroll or use the buttons to zoom. Tap a star to fly there.';if(n)visit(n);cancelAnimationFrame(raf);raf=requestAnimationFrame(frame);cv.focus({preventScroll:true})};
 map.addEventListener('close',()=>{cancelAnimationFrame(raf);if(uni)uni.mount(hero,false)});addEventListener('resize',()=>{if(map.open)size()});
 $('mx').onclick=()=>map.close();$('fly').onclick=$('fly2').onclick=()=>open();
