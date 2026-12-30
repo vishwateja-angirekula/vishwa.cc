@@ -26,7 +26,7 @@ const spec = n => cache[n] || (cache[n] = (() => {
   r(); r(); r();
   return { p: 4 + Math.floor(r() * 5), inner: .28 + r() * .27, rot: r() * 6.28, size: 9 + r() * 8, col: 'hsl(' + Math.round([168, 12, 345, 42, 200][Math.floor(r() * 5)] + r() * 20 - 10) + ' ' + Math.round(72 + r() * 25) + '% ' + Math.round(68 + r() * 14) + '%)', moon: r() < .4, ph: r() * 6.28 };
 })());
-const label = r => r.name || 'Your star';
+const label = r => r.name || (r.mine ? 'Your star' : ''); // unnamed visitors get a star but no label
 const StarIcon = ({ n }) => {
   const s = spec(n), pts = Array.from({ length: s.p * 2 }, (_, i) => { const t = s.rot + i * Math.PI / s.p, q = i % 2 ? 38 * s.inner : 38; return (Math.cos(t) * q).toFixed(1) + ',' + (Math.sin(t) * q).toFixed(1); }).join(' ');
   return h('svg', { width: 30, height: 30, viewBox: '-50 -50 100 100', 'aria-hidden': true }, h('circle', { r: 47, fill: s.col, opacity: .16 }), h('polygon', { points: pts, fill: s.col }));
@@ -72,7 +72,13 @@ function App() {
   const [live, setLive] = useState(false), [open, setOpen] = useState(false), [who, setWho] = useState(''), [speed, setSpeed] = useState(still ? 0 : 1);
   const [pick, setPick] = useState(null), [hop, setHop] = useState(''), [pickError, setPickError] = useState(null);
   const { rows, total, counts, me } = data, wanted = useRef(0), key = me ? { n: me.n, token: me.token } : {};
-  const list = useMemo(() => me ? [rows.find(r => r.n === me.n) || { n: me.n, name: me.name }, ...rows.filter(r => r.n !== me.n)] : rows, [rows, me]);
+  const list = useMemo(() => me ? [rows.find(r => r.n === me.n) || { n: me.n, name: me.name, mine: true }, ...rows.filter(r => r.n !== me.n)] : rows, [rows, me]);
+
+  // the sky has a star for every visitor (the newest 300, plus everyone with a name); the list below only shows names
+  const sky = useMemo(() => {
+    const known = new Map(list.map(r => [r.n, r])), top = Math.max(total, me ? me.n : 0), from = Math.max(1, top - 299);
+    return [...Array.from({ length: Math.max(0, top - from + 1) }, (_, i) => known.get(top - i) || { n: top - i, name: null }), ...list.filter(r => r.n < from)];
+  }, [list, total, me]);
 
   useEffect(() => {
     const people = (async () => {
@@ -90,9 +96,9 @@ function App() {
     // lift the loading screen once the 3D scene has drawn and the visitors are in
     Promise.all([space, people]).then(([ok]) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => window.reveal(!ok), 150))));
   }, []);
-  useEffect(() => { if (uni) uni.set(list, me && me.n); }, [list, me, live]);
+  useEffect(() => { if (uni) uni.set(sky, me && me.n); }, [sky, me, live]);
 
-  const describe = n => { const r = list.find(r => r.n === n); return r ? label(r) + (r.name ? ', visitor ' + n.toLocaleString() + (me && n === me.n ? ' (you)' : '') : '') + '. ' + plural(uni.count(n), 'planet') + ' in orbit' : ''; };
+  const describe = n => { const r = sky.find(r => r.n === n); return r ? (label(r) || 'Visitor ' + n.toLocaleString()) + (r.name ? ', visitor ' + n.toLocaleString() + (me && n === me.n ? ' (you)' : '') : '') + '. ' + plural(uni.count(n), 'planet') + ' in orbit' : ''; };
   const go = n => {
     if (!uni) return;
     setWho(n ? describe(n) : 'Drag to look around, pinch or scroll to zoom. Tap a star to see its planets.');
@@ -123,7 +129,7 @@ function App() {
       createPortal(h(Button, { className: 'pl' + (pick && pick !== p.k ? ' no' : '') + (hop === p.k ? ' go' : ''), 'aria-label': 'Visit ' + p.title, disabled: !!pick, onClick: () => choose(p.k), dangerouslySetInnerHTML: { __html: p.svg } }), p.slot),
       createPortal(pickError && pickError.k === p.k ? pickError.text : counts[p.k] === undefined ? '\u00a0' : (counts[p.k] === 0 ? 'No visitors yet' : plural(counts[p.k], 'visitor')) + (pick === p.k ? ', including you' : ''), p.count))),
     createPortal(h(React.Fragment, null,
-      h('p', { 'aria-live': 'polite' }, me ? (me.name ? 'The star ' + me.name + ' is yours. You’re visitor ' + me.n.toLocaleString() + '.' : 'You’re visitor ' + me.n.toLocaleString() + '. Add your name so everyone can see your star.') : 'Add your name to light a star of your own.'),
+      h('p', { 'aria-live': 'polite' }, me ? (me.name ? 'The star ' + me.name + ' is yours. You’re visitor ' + me.n.toLocaleString() + '.' : 'You’re visitor ' + me.n.toLocaleString() + ', and your star is already in the sky. Add your name to it.') : 'Every visitor gets a star.'),
       me && !me.name && h(NameForm, { onSave: save }),
       live && h(Button, { className: 'go2', onClick: () => go() }, 'Fly to the stars'),
       h(StarList, { list, me, onPick: live ? go : null })), document.getElementById('stars-ui')),

@@ -2,7 +2,7 @@
 // House rule: never show how players are connected (no "connected through Cloudflare" text).
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
-import { Button, Form, OTPField, Progress, Select, Tabs, Toggle } from 'base-ui';
+import { AlertDialog, Button, Dialog, Form, Input, OTPField, Progress, ScrollArea, Select, Tabs, Toggle } from 'base-ui';
 
 const h = React.createElement;
 const load = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
@@ -12,14 +12,14 @@ const LEVELS = [{ value: 'easy', label: 'Easy' }, { value: 'medium', label: 'Med
 
 let mode = '', room = '', side = '', pid = '', game = null, mine = null, sol = '', pal = 0, last = -1, met = false;
 let ws = null, pc = null, dc = null, key = '', queue = [], timer = 0, tries = 0, gone = false, iceNow = [], heard = 0;
-const ui = { screen: 'home', oops: '', off: '', fault: '', help: '' };
+const ui = { screen: 'home', oops: '', off: '', fault: '', help: '', chat: false, unread: 0, peek: '' };
 let paint = () => {};
 const show = s => { ui.screen = s; paint(); };
 const draw = () => { ui.fault = ui.help = ''; paint(); };
 const other = s => s === 'X' ? 'O' : 'X';
 const live = () => !!dc && dc.readyState === 'open';
 const send = m => { if (live()) dc.send(JSON.stringify(m)); };
-const keep = () => save(mode === 'solo' ? 'sudoku:solo' : 'ttt:' + room + ':' + side, { game, mine, at: Date.now() });
+const keep = () => save(mode === 'solo' ? 'sudoku:solo' : 'ttt:' + room + ':' + side, { game, mine, chat, at: Date.now() });
 
 // confetti when someone wins (skipped for people who ask for less motion, and never needed for the game to work)
 const confetti = import('https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.4/dist/confetti.module.mjs').then(m => m.default, () => null);
@@ -27,6 +27,17 @@ const party = async () => {
   const pop = await confetti; if (!pop) return;
   const o = { particleCount: 70, spread: 65, startVelocity: 50, ticks: 220, colors: ['#ff6f52', '#ffdccf', '#7fd6c2', '#ffdc9a'], disableForReducedMotion: true };
   pop({ ...o, angle: 60, origin: { x: 0, y: .75 } }); pop({ ...o, angle: 120, origin: { x: 1, y: .75 } });
+};
+
+// ---------- chat between the two players
+let chat = [], peekTimer = 0;
+const line1 = x => typeof x === 'string' ? x.replace(/\s+/g, ' ').trim().slice(0, 300) : '';
+const addChat = (x, me) => { chat = [...chat.slice(-199), { me, x }]; if (game) keep(); paint(); };
+const sendChat = x => { x = line1(x); if (!x || !live()) return false; send({ t: 'chat', x }); addChat(x, true); return true; };
+const hearChat = x => {
+  if (!(x = line1(x))) return;
+  if (!ui.chat) { ui.unread++; ui.peek = x; clearTimeout(peekTimer); peekTimer = setTimeout(() => { ui.peek = ''; paint(); }, 5000); }
+  addChat(x, false);
 };
 
 // ---------- tic-tac-toe
@@ -99,16 +110,48 @@ const settle = () => {
 };
 const nextRound = lv => { const w = champ(); game = { ...game, lv: lv || game.lv, puz: makePuzzle(lv || game.lv), round: game.round + 1, X: game.X + (w === 'X'), O: game.O + (w === 'O'), tx: 0, to: 0 }; seat(); mine.t0 = Date.now(); keep(); send({ t: 'sync', game }); draw(); };
 
+// ---------- chess (rules come from chess.js; X and O are the two players, w says who has white)
+let Chess = null, seen = '~', brd = null, offer = '', asked = 0, inbox = Promise.resolve();
+const rules = import('https://cdn.jsdelivr.net/npm/chess.js@1.4.0/dist/esm/chess.js').then(m => !!(Chess = m.Chess), () => false);
+const NOCHESS = 'Chess couldn’t load. Check your connection and refresh.';
+const replay = m => { // the position after these moves, or null if one is illegal
+  if (m === seen) return brd;
+  const more = seen !== '~' && m.startsWith(seen), from = more ? seen.length : 0;
+  if (!more) brd = new Chess();
+  try { for (const u of m.slice(from).split(' ')) if (u) brd.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }); } catch { seen = '~'; return null; }
+  seen = m;
+  return brd;
+};
+const newChess = () => ({ g: 'chess', w: 'X', m: '', end: '', round: 1, X: 0, O: 0, D: 0 });
+const turnOf = () => (replay(game.m).turn() === 'w') === (game.w === 'X') ? 'X' : 'O';
+const result = () => { if (game.end) return game.end === 'draw' ? 'D' : other(game.end[1]); const c = replay(game.m); return c.isCheckmate() ? other(turnOf()) : c.isDraw() ? 'D' : ''; };
+const settled = () => { const w = result(); if (w && w !== 'D') party(); keep(); draw(); };
+const step = (u, who) => { if (result() || turnOf() !== who) return false; const m = (game.m + ' ' + u).trim(); if (!replay(m)) return false; game = { ...game, m }; offer = ''; settled(); return true; };
+const finish = end => { if (result()) return; game = { ...game, end }; offer = ''; settled(); };
+const rematch = () => { const w = result(); if (!w) return; game = { ...game, w: other(game.w), m: '', end: '', round: game.round + 1, [w]: game[w] + 1 }; offer = ''; keep(); draw(); };
+const tell = (t, more) => send({ t, round: game.round, ...more });
+const chessMsg = m => {
+  if (m.t === 'again' && m.round === game.round + 1) return rematch();
+  if (m.round !== game.round) return;
+  if (m.t === 'mv' && typeof m.u === 'string' && /^([a-h][1-8]){2}[qrbn]?$/.test(m.u) && m.n === game.m.length) step(m.u, other(side));
+  else if (m.t === 'resign') finish('r' + other(side));
+  else if (m.t === 'agree' && asked === game.round) finish('draw');
+  else if (m.t === 'offer' && !result()) { offer = other(side); draw(); }
+  else if (m.t === 'decline') { offer = ''; asked = 0; draw(); }
+};
+
 const valid = g => {
   if (!g || typeof g !== 'object') return false;
   if (g.g === 'sudoku') return LEVELS.some(l => l.value === g.lv) && typeof g.puz === 'string' && /^[1-9.]{81}$/.test(g.puz) && ['round', 'X', 'O', 'tx', 'to'].every(k => count(g[k])) && solve(g.puz, 2).length === 1;
+  if (g.g === 'chess') return !!Chess && ['X', 'O'].includes(g.w) && ['', 'draw', 'rX', 'rO'].includes(g.end) && ['round', 'X', 'O', 'D'].every(k => count(g[k])) && typeof g.m === 'string' && g.m.length < 6000 && /^(([a-h][1-8]){2}[qrbn]?( (?=.)|$))*$/.test(g.m) && !!replay(g.m);
   return typeof g.b === 'string' && /^[XO.]{9}$/.test(g.b) && ['X', 'O'].includes(g.turn) && ['X', 'O'].includes(g.first) && ['X', 'O', 'D', 'seq'].every(k => count(g[k]));
 };
 const adopt = g => {
   if (!valid(g)) return;
-  g = g.g === 'sudoku' ? { g: 'sudoku', lv: g.lv, puz: g.puz, round: g.round, X: g.X, O: g.O, tx: g.tx, to: g.to } : { g: 'ttt', b: g.b, turn: g.turn, first: g.first, X: g.X, O: g.O, D: g.D, seq: g.seq };
+  g = g.g === 'sudoku' ? { g: 'sudoku', lv: g.lv, puz: g.puz, round: g.round, X: g.X, O: g.O, tx: g.tx, to: g.to } : g.g === 'chess' ? { g: 'chess', w: g.w, m: g.m, end: g.end, round: g.round, X: g.X, O: g.O, D: g.D } : { g: 'ttt', b: g.b, turn: g.turn, first: g.first, X: g.X, O: g.O, D: g.D, seq: g.seq };
   if (!game || game.g !== g.g) { if (game && side === 'X') return; game = g; }
   else if (g.g === 'ttt') { if (g.seq <= game.seq) return; game = g; last = -1; }
+  else if (g.g === 'chess' && g.round === game.round) game = { ...game, m: g.m.startsWith(game.m) ? g.m : game.m, end: g.end && (side === 'O' || !game.end) ? g.end : game.end };
   else if (g.round > game.round) game = g;
   else if (g.round === game.round && g.puz === game.puz) game = { ...game, tx: game.tx || g.tx, to: game.to || g.to };
   if (game.g === 'sudoku') { seat(); if (!mine.t0) mine.t0 = Date.now(); send({ t: 'prog', n: filled(), round: game.round }); }
@@ -130,24 +173,36 @@ const wire = c => {
   c.onmessage = e => {
     heard = Date.now();
     let m; try { m = JSON.parse(e.data); } catch { return; }
-    if (m.t === 'ping') send({ t: 'pong' });
+    if (m.t === 'ping') return send({ t: 'pong' });
+    inbox = inbox.then(async () => { if (m.t === 'sync' && m.game && m.game.g === 'chess' && !(await rules)) return leave(NOCHESS); take(m); }).catch(() => {});
+  };
+  const take = m => {
+    if (m.t === 'chat') hearChat(m.x);
     else if (m.t === 'sync') adopt(m.game);
     else if (!game) return;
     else if (game.g === 'ttt') {
       if (m.t === 'move' && Number.isInteger(m.i) && m.i >= 0 && m.i < 9 && m.seq === game.seq + 1) move(m.i, other(side));
       else if (m.t === 'again' && m.seq === game.seq + 1) again();
-    } else if (m.t === 'next') { if (side === 'X' && champ()) nextRound(); }
+    } else if (game.g === 'chess') chessMsg(m);
+    else if (m.t === 'next') { if (side === 'X' && champ()) nextRound(); }
     else if (m.round !== game.round) return;
     else if (m.t === 'prog' && count(m.n)) { pal = Math.min(81, m.n); draw(); }
     else if (m.t === 'done' && count(m.ms) && m.ms > 0) { const k = side === 'X' ? 'to' : 'tx'; if (!game[k]) { if (!champ()) party(); game = { ...game, [k]: m.ms }; keep(); draw(); } }
   };
 };
-const begin = ice => {
-  drop(); pc = new RTCPeerConnection({ iceServers: ice });
+let certs;
+if (self.RTCPeerConnection && RTCPeerConnection.generateCertificate) RTCPeerConnection.generateCertificate({ name: 'ECDSA', namedCurve: 'P-256' }).then(c => { certs = [c]; }, () => {});
+const retry = n => { if (live() || gone) return; if (n > 1) return stuck(); chain = chain.then(() => live() || gone ? null : offerUp(n + 1)).catch(() => {}); };
+const offerUp = async n => {
+  key = crypto.randomUUID(); begin(iceNow, n); wire(pc.createDataChannel('game'));
+  try { await pc.setLocalDescription(); signal({ t: 'offer', d: pc.localDescription }); } catch { clearTimeout(timer); timer = setTimeout(() => retry(n), 300); }
+};
+const begin = (ice, n = 0) => {
+  drop(); pc = new RTCPeerConnection({ iceServers: ice, certificates: certs });
   pc.onicecandidate = e => { if (e.candidate) signal({ t: 'ice', c: e.candidate }); };
-  pc.onconnectionstatechange = () => { if (pc && pc.connectionState === 'failed') stuck(); else draw(); };
+  pc.onconnectionstatechange = () => { if (pc && pc.connectionState === 'failed' && side === 'X') retry(n); else draw(); };
   pc.ondatachannel = e => wire(e.channel);
-  timer = setTimeout(stuck, 20000); ui.screen = 'play'; draw();
+  timer = setTimeout(side === 'X' ? () => retry(n) : stuck, side === 'X' ? 9000 : 28000); ui.screen = 'play'; draw();
 };
 setInterval(() => { if (!live()) return; if (Date.now() - heard > 8000) { drop(); draw(); if (ws) ws.close(); } else send({ t: 'ping' }); }, 2000);
 const flush = async () => { for (const c of queue.splice(0)) await pc.addIceCandidate(c).catch(() => {}); };
@@ -156,7 +211,7 @@ const hear = async m => {
   else if (m.t === 'ready') {
     if (!self.RTCPeerConnection) { ui.screen = 'play'; ui.fault = 'This browser can’t play with friends'; ui.help = 'Turn on WebRTC, or try another browser.'; paint(); return; }
     iceNow = m.ice;
-    if (side === 'X') { key = crypto.randomUUID(); begin(m.ice); wire(pc.createDataChannel('game')); await pc.setLocalDescription(); signal({ t: 'offer', d: pc.localDescription }); }
+    if (side === 'X') await offerUp(0);
   } else if (m.t === 'offer' && side === 'O') { key = m.k; begin(iceNow); await pc.setRemoteDescription(m.d); await flush(); await pc.setLocalDescription(); signal({ t: 'answer', d: pc.localDescription }); }
   else if (m.k !== key || !pc) return;
   else if (m.t === 'answer') { await pc.setRemoteDescription(m.d); await flush(); }
@@ -180,10 +235,12 @@ const enter = async (code, start) => {
   if (!side) return leave('This game is already open in another tab.');
   pid = load('ttt:me'); if (!pid) { pid = crypto.randomUUID(); save('ttt:me', pid); }
   const old = load('ttt:' + room + ':' + side);
+  if (((start || (old && old.game) || {}).g) === 'chess' && !(await rules)) return leave(NOCHESS);
   if (start) game = start;
   else if (old && valid(old.game)) { game = { g: 'ttt', ...old.game }; mine = old.mine || null; }
+  chat = !start && old && Array.isArray(old.chat) ? old.chat.filter(c => c && line1(c.x)).map(c => ({ me: !!c.me, x: line1(c.x) })).slice(-200) : [];
   if (game && game.g === 'sudoku') seat();
-  met = !start && !!game && (game.g === 'sudoku' ? !!mine.t0 : game.seq > 0);
+  met = !start && !!game && (game.g === 'sudoku' ? !!mine.t0 : game.g === 'chess' ? !!game.m || game.round > 1 : game.seq > 0);
   if (game) keep();
   if (location.hash !== '#' + room) history.replaceState(null, '', '/play#' + room);
   show(met || side === 'O' ? 'play' : 'wait'); dial();
@@ -212,8 +269,9 @@ const Home = () => {
   const join = v => { if (/^[A-HJ-NP-Z2-9]{5}$/.test(v)) enter(v); else { ui.oops = 'Codes have five letters or numbers, like K7QMA.'; paint(); } };
   return h('section', null, h('h1', null, 'Games'),
     h(Tabs.Root, { value: tab, onValueChange: v => { setTab(v); save('play:tab', v); } },
-      h(Tabs.List, { className: 'tabs', 'aria-label': 'Choose a game' }, h(Tabs.Tab, { value: 'ttt', className: 'tab' }, 'Tic-tac-toe'), h(Tabs.Tab, { value: 'sudoku', className: 'tab' }, 'Sudoku'), h(Tabs.Indicator, { className: 'ind' })),
+      h(Tabs.List, { className: 'tabs', 'aria-label': 'Choose a game' }, h(Tabs.Tab, { value: 'ttt', className: 'tab' }, 'Tic-tac-toe'), h(Tabs.Tab, { value: 'chess', className: 'tab' }, 'Chess'), h(Tabs.Tab, { value: 'sudoku', className: 'tab' }, 'Sudoku'), h(Tabs.Indicator, { className: 'ind' })),
       h(Tabs.Panel, { value: 'ttt', className: 'panel' }, h('p', null, 'Star against planet. Start a game and send the link to a friend.'), h(Button, { className: 'btn', onClick: () => host(newTtt()) }, 'Play with a friend')),
+      h(Tabs.Panel, { value: 'chess', className: 'panel' }, h('p', null, 'Full rules, no clock. You start with white, then swap colours each game.'), h(Button, { className: 'btn', onClick: async () => { if (await rules) host(newChess()); else { ui.oops = NOCHESS; paint(); } } }, 'Play with a friend')),
       h(Tabs.Panel, { value: 'sudoku', className: 'panel' }, h('p', null, 'You both get the same puzzle. First to finish wins. Or solve one on your own.'),
         h(Level, { value: lv, onChange: setLv }),
         h(Button, { className: 'btn', onClick: () => host(newSudoku(lv)) }, 'Race a friend'),
@@ -228,7 +286,7 @@ const Wait = () => {
   const [copied, setCopied] = React.useState('');
   return h('section', null, h('h1', null, 'Send this to a friend'), h('p', { className: 'code' }, room),
     h('p', null, (game.g === 'sudoku' ? 'The Sudoku race' : 'The game') + ' starts by itself when they open the link. Keep this page open.'),
-    navigator.share && h(Button, { className: 'btn', onClick: () => navigator.share({ title: 'Play with me', text: game.g === 'sudoku' ? 'Race me at Sudoku' : 'Play me at tic-tac-toe', url: link() }).catch(() => {}) }, 'Share link'),
+    navigator.share && h(Button, { className: 'btn', onClick: () => navigator.share({ title: 'Play with me', text: game.g === 'sudoku' ? 'Race me at Sudoku' : game.g === 'chess' ? 'Play me at chess' : 'Play me at tic-tac-toe', url: link() }).catch(() => {}) }, 'Share link'),
     h(Button, { className: 'btn alt', onClick: async () => { try { await navigator.clipboard.writeText(link()); setCopied('Copied'); } catch { setCopied(link()); } setTimeout(() => setCopied(''), 3000); } }, copied || 'Copy link'),
     h('p', { role: 'status' }, ui.off));
 };
@@ -274,11 +332,71 @@ const Sudoku = () => {
         h('div', { className: 'pad' }, [1, 2, 3, 4, 5, 6, 7, 8, 9].map(d => { const left = 9 - [...cells].filter(c => c === String(d)).length; return h(Button, { key: d, className: 'key', disabled: left <= 0 && !pencil, 'aria-label': d + ', ' + Math.max(0, left) + ' left', onClick: () => type(d) }, d, h('small', null, Math.max(0, left))); })),
         h('div', { className: 'tools' }, h(Toggle, { className: 'btn alt', pressed: pencil, onPressedChange: p => setPencil(p) }, 'Notes'), h(Button, { className: 'btn alt', onClick: () => type(0) }, 'Erase'), h(Button, { className: 'btn alt', disabled: !mine.undo.length, focusableWhenDisabled: true, onClick: undo }, 'Undo'))));
 };
-const Play = () => !game ? h('section', null, h('p', { id: 'say', 'aria-live': 'polite' }, ui.fault || 'Connecting'), ui.help && h('p', { className: 'small' }, ui.help)) : h(game.g === 'sudoku' ? Sudoku : Ttt, { key: game.puz || 'ttt' });
+const SHAPES = {
+  p: [['circle', { cx: 22.5, cy: 14, r: 5.5 }], ['path', { d: 'M17.500 20h10l-1.500 3q1 6 5 10H14q4-4 5-10z' }]],
+  r: [['path', { d: 'M12 8h5v3.500h3.500V8h4v3.500H28V8h5v8.500l-3.500 2.500v10.500l3 3.500h-20l3-3.500V19L12 16.500z' }]],
+  n: [['path', { d: 'M14 33q-.5-7 6-12-4 .5-6 3.500-2 1.500-4-.5-1.500-2 0-4.500l5-8-.5-5 4.500 3Q32.500 9 32.500 24q0 5-1.500 9z' }], ['circle', { cx: 18.500, cy: 14.500, r: 1, className: 'ink' }]],
+  b: [['circle', { cx: 22.5, cy: 7.500, r: 2.500 }], ['path', { d: 'M22.500 10q8 6 8 12.500 0 4-4 6.500l2 4h-12l2-4q-4-2.500-4-6.500 0-6.500 8-12.500z' }], ['path', { d: 'M25.500 15.500l-4 6', className: 'cut' }]],
+  q: [['path', { d: 'M9 14l6 7 1.500-11.500 6 10 6-10L30 21l6-7-3.500 15 1 4h-22l1-4z' }], ['circle', { cx: 9, cy: 12.500, r: 2.300 }], ['circle', { cx: 16.500, cy: 8, r: 2.300 }], ['circle', { cx: 28.500, cy: 8, r: 2.300 }], ['circle', { cx: 36, cy: 12.500, r: 2.300 }]],
+  k: [['path', { d: 'M22.500 4v10M18.500 7.500h8', className: 'cross' }], ['path', { d: 'M22.500 15q3-3.500 8-2 5 1.500 4.500 6.500-.5 5-5 9l1 4.500H14l1-4.500q-4.500-4-5-9-.5-5 4.500-6.500 5-1.500 8 2z' }]]
+};
+const NAMES = { p: 'pawn', r: 'rook', n: 'knight', b: 'bishop', q: 'queen', k: 'king' };
+const Piece = ({ t, c }) => h('svg', { viewBox: '3 2 39 40', className: 'pc ' + c, 'aria-hidden': true }, SHAPES[t].map((x, i) => h(x[0], { key: i, ...x[1] })), h('path', { d: 'M11 39.500h23v-3q0-3-3-3H14q-3 0-3 3z' }));
+const Taken = ({ c, col }) => { const left = { p: 8, n: 2, b: 2, r: 2, q: 1 }; c.board().flat().forEach(x => { if (x && x.color === col && x.type !== 'k') left[x.type]--; }); return h('div', { className: 'taken' }, ['q', 'r', 'b', 'n', 'p'].flatMap(t => Array.from({ length: Math.max(0, left[t]) }, (_, i) => h(Piece, { key: t + i, t, c: col })))); };
+const ChessGame = () => {
+  const [at, setAt] = React.useState(''), [spot, setSpot] = React.useState(''), [promo, setPromo] = React.useState(''), grid = React.useRef(null);
+  const c = replay(game.m), me = game.w === side ? 'w' : 'b', foe = me === 'w' ? 'b' : 'w', w = result(), up = live(), my = !w && up && turnOf() === side, check = c.inCheck();
+  const files = [...(me === 'w' ? 'abcdefgh' : 'hgfedcba')], squares = [...(me === 'w' ? '87654321' : '12345678')].flatMap(n => files.map(f => f + n));
+  const to = new Map(my && at ? c.moves({ square: at, verbose: true }).map(v => [v.to, v]) : []), past = game.m.split(' ').at(-1), focus = spot || (me === 'w' ? 'e2' : 'e7');
+  const go = u => { const n = game.m.length; if (live() && step(u, side)) tell('mv', { u, n }); setAt(''); setPromo(''); };
+  const tap = s => { setSpot(s); if (to.has(s)) { if (to.get(s).promotion) setPromo(at + s); else go(at + s); } else { const x = c.get(s); setAt(my && x && x.color === me && s !== at ? s : ''); } };
+  const keys = e => {
+    const i = squares.indexOf(focus), d = { ArrowLeft: i % 8 ? -1 : 0, ArrowRight: i % 8 < 7 ? 1 : 0, ArrowUp: i > 7 ? -8 : 0, ArrowDown: i < 56 ? 8 : 0 }[e.key];
+    if (e.key === 'Escape') setAt(''); else if (d !== undefined) { e.preventDefault(); setSpot(squares[i + d]); grid.current.children[i + d].focus(); }
+  };
+  const why = game.end === 'draw' ? 'You agreed a draw' : game.end ? (w === side ? 'Your friend resigned. You win!' : 'You resigned') : !w ? '' : w !== 'D' ? (w === side ? 'Checkmate. You win!' : 'Checkmate. Your friend wins') : c.isStalemate() ? 'Stalemate. It’s a draw' : c.isInsufficientMaterial() ? 'Draw. Not enough pieces to win' : c.isThreefoldRepetition() ? 'Draw. Same position three times' : 'Draw. Fifty moves without progress';
+  const Player = s => h('div', { className: !w && turnOf() === s ? 'on' : '' }, h(Piece, { t: 'k', c: game.w === s ? 'w' : 'b' }), h('span', null, h('small', null, s === side ? 'You' : 'Friend'), h('b', null, game[s] + (w === s ? 1 : 0))));
+  const draws = game.D + (w === 'D' ? 1 : 0);
+  return h('section', { className: 'chess' }, h('div', { className: 'score' }, Player('X'), h('small', null, draws ? draws + (draws === 1 ? ' draw' : ' draws') : 'vs'), Player('O')),
+    h('p', { id: 'say', 'aria-live': 'polite' }, ui.fault || why || (!up ? (met ? 'Waiting for your friend to come back' : 'Connecting') : (check ? 'Check! ' : '') + (my ? 'Your turn' : 'Your friend’s turn'))),
+    h(Taken, { c, col: me }),
+    h('div', { id: 'chess', ref: grid, role: 'group', 'aria-label': 'Chess board', onKeyDown: keys }, squares.map((s, i) => {
+      const x = c.get(s), hit = to.has(s), cls = ['csq', (Math.floor(i / 8) + i) % 2 ? 'dk' : 'lt', s === at ? 'pick' : past.slice(0, 2) === s || past.slice(2, 4) === s ? 'past' : '', check && x && x.type === 'k' && x.color === c.turn() ? 'chk' : '', hit ? (x ? 'take' : 'dot') : ''].filter(Boolean).join(' ');
+      return h(Button, { key: s, className: cls, 'data-sq': s, tabIndex: s === focus ? 0 : -1, 'aria-label': s + ', ' + (x ? (x.color === 'w' ? 'white ' : 'black ') + NAMES[x.type] : 'empty') + (hit ? ', can move here' : ''), 'aria-pressed': s === at, onClick: () => tap(s) },
+        i % 8 === 0 && h('i', { className: 'rk' }, s[1]), i > 55 && h('i', { className: 'fl' }, s[0]), x && h(Piece, { t: x.type, c: x.color }));
+    })),
+    h(Taken, { c, col: foe }),
+    ui.help && h('p', { className: 'small' }, ui.help),
+    w ? up && h(Button, { className: 'btn', onClick: () => { rematch(); send({ t: 'again', round: game.round }); } }, 'Play again')
+      : offer && offer !== side ? h('div', { className: 'tools two' }, h('p', null, 'Your friend offers a draw'), h(Button, { className: 'btn', onClick: () => { tell('agree'); finish('draw'); } }, 'Accept'), h(Button, { className: 'btn alt', onClick: () => { tell('decline'); offer = ''; paint(); } }, 'Decline'))
+      : h('div', { className: 'tools two' }, h(Button, { className: 'btn alt', disabled: !up || offer === side, focusableWhenDisabled: true, onClick: () => { offer = side; asked = game.round; tell('offer'); paint(); } }, offer === side ? 'Draw offered' : 'Offer draw'),
+        h(AlertDialog.Root, null, h(AlertDialog.Trigger, { className: 'btn alt', disabled: !up }, 'Resign'), h(AlertDialog.Portal, null, h(AlertDialog.Backdrop, { className: 'back' }), h(AlertDialog.Popup, { className: 'dlg' }, h(AlertDialog.Title, null, 'Resign this game?'), h(AlertDialog.Description, null, 'Your friend gets the win.'),
+          h('div', { className: 'tools two' }, h(AlertDialog.Close, { className: 'btn alt' }, 'Keep playing'), h(AlertDialog.Close, { className: 'btn', onClick: () => { tell('resign'); finish('r' + side); } }, 'Resign')))))),
+    h(Dialog.Root, { open: !!promo && my, onOpenChange: o => { if (!o) setPromo(''); } }, h(Dialog.Portal, null, h(Dialog.Backdrop, { className: 'back' }), h(Dialog.Popup, { className: 'dlg' }, h(Dialog.Title, null, 'Promote your pawn'), h('div', { className: 'promo' }, ['q', 'r', 'b', 'n'].map(t => h(Button, { key: t, className: 'csq dk', 'aria-label': NAMES[t], onClick: () => go(promo + t) }, h(Piece, { t, c: me }))))))));
+};
+const Play = () => !game ? h('section', null, h('p', { id: 'say', 'aria-live': 'polite' }, ui.fault || 'Connecting'), ui.help && h('p', { className: 'small' }, ui.help)) : h(game.g === 'sudoku' ? Sudoku : game.g === 'chess' ? ChessGame : Ttt, { key: game.puz || game.g + (game.round || '') });
+const Chat = () => {
+  const [text, setText] = React.useState(''), [room, setRoom] = React.useState({}), view = React.useRef(null), up = live();
+  const open = o => { ui.chat = o; ui.unread = 0; ui.peek = ''; paint(); };
+  React.useEffect(() => { const t = setTimeout(() => { if (view.current) view.current.scrollTop = 1e9; }, 30); return () => clearTimeout(t); }, [ui.chat, chat.length, room.maxHeight]);
+  React.useEffect(() => { // stay above the phone keyboard
+    const v = window.visualViewport; if (!v || !ui.chat) return;
+    const fit = () => setRoom({ bottom: Math.max(0, innerHeight - v.height - v.offsetTop), maxHeight: v.height * .92 });
+    fit(); v.addEventListener('resize', fit); v.addEventListener('scroll', fit);
+    return () => { v.removeEventListener('resize', fit); v.removeEventListener('scroll', fit); };
+  }, [ui.chat]);
+  return h(React.Fragment, null, h(Dialog.Root, { open: ui.chat, onOpenChange: open },
+    h(Dialog.Trigger, { className: 'talk', 'aria-label': ui.unread ? 'Chat, ' + ui.unread + ' new' : 'Chat' }, 'Chat', ui.unread > 0 && h('b', null, ui.unread > 9 ? '9+' : ui.unread)),
+    h(Dialog.Portal, null, h(Dialog.Backdrop, { className: 'back thin' }), h(Dialog.Popup, { className: 'sheet', style: room },
+      h('div', { className: 'info' }, h(Dialog.Title, null, 'Chat'), h(Dialog.Close, { className: 'btn alt' }, 'Close')),
+      h(ScrollArea.Root, { className: 'area' }, h(ScrollArea.Viewport, { className: 'view', ref: view }, h(ScrollArea.Content, null, h('div', { className: 'msgs', role: 'log', 'aria-label': 'Messages' }, chat.length ? chat.map((c, i) => h('p', { key: i, className: c.me ? 'me' : '' }, h('span', { className: 'sr' }, c.me ? 'You: ' : 'Friend: '), c.x)) : h('small', null, 'Say hi to your friend.')))), h(ScrollArea.Scrollbar, { className: 'bar' }, h(ScrollArea.Thumb, { className: 'thumb' }))),
+      h(Form, { className: 'row', onSubmit: e => { e.preventDefault(); if (sendChat(text)) setText(''); } }, h(Input, { className: 'inp', 'aria-label': 'Message', placeholder: up ? 'Message' : 'Your friend is away', maxLength: 300, autoComplete: 'off', enterKeyHint: 'send', value: text, onValueChange: v => setText(v) }), h(Button, { type: 'submit', className: 'btn', disabled: !up || !text.trim(), focusableWhenDisabled: true }, 'Send'))))),
+    h('div', { role: 'status', className: 'peek' }, ui.peek && h(Button, { onClick: () => open(true) }, ui.peek)));
+};
 const App = () => {
   const [, set] = React.useState(0);
   paint = () => set(n => n + 1);
-  return h(React.Fragment, null, h('header', null, h('a', { href: '/', className: 'logo', lang: 'hi', 'aria-label': 'Vishwa, home' }, 'विश्व'), ui.screen !== 'home' && h('a', { href: '/play' }, 'All games')), h('main', null, h({ home: Home, wait: Wait, play: Play }[ui.screen])));
+  return h(React.Fragment, null, h('header', null, h('a', { href: '/', className: 'logo', lang: 'hi', 'aria-label': 'Vishwa, home' }, 'विश्व'), ui.screen !== 'home' && h('div', { className: 'nav' }, ui.screen === 'play' && mode === 'room' && game && h(Chat), h('a', { href: '/play' }, 'All games'))), h('main', null, h({ home: Home, wait: Wait, play: Play }[ui.screen])));
 };
 createRoot(document.getElementById('app')).render(h(App));
 

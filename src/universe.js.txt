@@ -295,7 +295,7 @@ export function start({ host, spec, label, still, pick, lost }) {
       const x = (v.x + 1) * w / 2, y = (1 - v.y) * h / 2;
       if (x < -20 || x > w + 20 || y < -20 || y > h + 20) continue;
       s.at = [x, y];
-      if (left <= 0 || depth > 70) continue;
+      if (left <= 0 || depth > 70 || !s.name) continue;
       const own = s.n === mine, text = s.name + (own && inMap && s.name !== 'Your star' ? ' (you)' : ''), px = s === focus ? 22 : 15;
       pen.font = '600 ' + px + 'px Outfit,system-ui,sans-serif';
       const tw = pen.measureText(text).width, ty = y + (s === focus ? Math.min(h * 0.24, 0.2 * h / (2 * Math.tan(Math.PI / 8) * depth) + 34) : 26);
