@@ -2,6 +2,12 @@ import html from './index.html';
 import universe from './universe.js.txt';
 import app from './app.js.txt';
 
+// Files for search engines. The last one is the public IndexNow key, which proves to Bing that we own the site.
+const FILES = {
+  '/robots.txt': ['text/plain', 'User-agent: *\nAllow: /\nDisallow: /api/\n\nSitemap: https://vishwa.cc/sitemap.xml\n'],
+  '/sitemap.xml': ['application/xml', '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://vishwa.cc/</loc></url><url><loc>https://vishwa.cc/play</loc></url></urlset>\n'],
+  '/f081b86a2bc0388fa013e68ba78ef3d6.txt': ['text/plain', 'f081b86a2bc0388fa013e68ba78ef3d6']
+};
 const KINDS = ['building', 'learning', 'exploring'];
 export default { async fetch(request, env) {
   const url = new URL(request.url), path = url.pathname, post = request.method === 'POST';
@@ -48,6 +54,7 @@ export default { async fetch(request, env) {
   }
   if (path === '/about' || path === '/about/') return Response.redirect(new URL('/', url).toString(), 302);
   if (path === '/universe.js' || path === '/app.js') return new Response(path === '/app.js' ? app : universe, { headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'public, max-age=60', 'x-content-type-options': 'nosniff' } });
+  if (Object.hasOwn(FILES, path)) return new Response(FILES[path][1], { headers: { 'content-type': FILES[path][0] + '; charset=utf-8', 'cache-control': 'public, max-age=3600', 'x-content-type-options': 'nosniff' } });
   if (path !== '/') return new Response('Not found', { status: 404 });
   return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=60', 'x-content-type-options': 'nosniff' } });
 } };
