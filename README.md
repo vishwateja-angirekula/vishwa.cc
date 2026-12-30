@@ -1,29 +1,38 @@
 # vishwa.cc
 
-Personal bio page, served by a Cloudflare Worker. Each visitor can name a star on a zoomable map, and picks one of three interests. A cookie remembers returning visitors. (Stars are stored in the `planets` table.)
+A personal site with a black hole, a star for every visitor, and games to play with friends.
 
-- `src/index.html`: the page
-- `src/app.js.txt`: its controls (React and Base UI), served as `/app.js`
-- `src/universe.js.txt`: the 3D simulation (three.js), served as `/universe.js`
-- `src/worker.js`: serves the page and the visitor API
-- `schema.sql`: tables for the visitor database (Cloudflare D1)
-- `wrangler.jsonc`: Cloudflare settings
+| Folder | What it is | Cloudflare Worker |
+| --- | --- | --- |
+| `site/` | [vishwa.cc](https://vishwa.cc): the page, the 3D sky and the visitor API | `vishwa-bio` |
+| `play/` | [vishwa.cc/play](https://vishwa.cc/play): the games | `vishwa-play` |
+| `tests/` | Rule checks for the games | |
 
-## Run locally
+`site` owns the domain and passes `/play` on to `play`.
 
-    npx wrangler d1 execute vishwa-bio-visits --local --file schema.sql
-    npx wrangler dev
+## Run it on your computer
 
-## Deploy
+You need Node 22 or newer. You don't need a Cloudflare account.
 
-    npx wrangler deploy
+    npm install
+    npm run setup      # creates a local visitor database, once
+    npm run dev        # open the address it prints
 
-## Games
+`npm run dev:play` runs only the games. `npm test` checks the rules. Local visitors and rooms never touch the live site.
 
-`play/` is a separate Worker for vishwa.cc/play: tic-tac-toe and Sudoku (race a friend or solo). A room introduces two browsers, then they play each other over WebRTC, with a TURN relay as backup. Games are kept in each player's browser. The relay needs two secrets, `TURN_KEY_ID` and `TURN_KEY_API_TOKEN`. Deploy with `npx wrangler deploy` inside `play/`.
+## Where things are
 
-## House rules
+- `site/src/index.html`, `app.js.txt` (controls), `universe.js.txt` (3D scene), `worker.js` (server)
+- `play/src/play.html` (page and styles), `app.js.txt` (all the games), `worker.js` (rooms)
 
-- Never show how players are connected (no "connected through Cloudflare" text).
-- Buttons, menus, dialogs, tabs and inputs come from Base UI, not hand-made or browser defaults.
-- Show the loading screen until the page is ready; the flat drawing is only for devices without 3D.
+The `.js.txt` files are ordinary browser JavaScript. The ending tells Wrangler to serve them as they are.
+
+## How the games work
+
+A room introduces two browsers to each other, then they talk over WebRTC. The server never sees moves or chat. In two-player games both browsers check the rules; in Ludo the host's browser runs the game. Anyone extra becomes the audience.
+
+## How changes go live
+
+Every change lands through a pull request. When it's merged into `main`, Cloudflare publishes it. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+The relay for strict networks needs two secrets on `vishwa-play`: `TURN_KEY_ID` and `TURN_KEY_API_TOKEN`. They live only in Cloudflare. Never commit them.
