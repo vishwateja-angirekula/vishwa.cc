@@ -2,7 +2,7 @@
 // House rule: never show how players are connected (no "connected through Cloudflare" text).
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
-import { AlertDialog, Button, Dialog, Form, Input, OTPField, Progress, ScrollArea, Select, Tabs, Toggle } from 'base-ui';
+import { AlertDialog, Button, Dialog, Form, Input, OTPField, Progress, ScrollArea, Select, Slider, Tabs, Toggle } from 'base-ui';
 
 const h = React.createElement;
 const load = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
@@ -260,7 +260,7 @@ const goDead = (n, cells, t) => { // guess the dead stones by playing the positi
   return dead;
 };
 const newGo = n => ({ g: 'go', n, w: 'X', m: '', end: '', round: 1, X: 0, O: 0, D: 0, dead: '', ok: '', res: 0 });
-const kindOf = g => g.g === 'go' ? 'go' + g.n : g.g;
+const kindOf = g => g.g === 'go' ? 'go' + g.n : g.g === 'pool' ? 'pool' + g.round : g.g;
 const counting = () => game.g === 'go' && !game.end && /(^| )-- --$/.test(game.m.slice(game.res));
 const deadList = () => game.dead.split(' ').filter(Boolean).map(u => gspot(game.n, u));
 const goTally = () => goScore(game.n, replay(game.m).cells(), deadList());
@@ -403,25 +403,120 @@ const shogi = s => {
   };
 };
 
+// ---------- 8-ball pool. A shot is 'dx,dy,power,side,top' with '@x,y' (hundredths of an inch) when the white ball is placed by hand.
+// Both browsers work out every shot themselves, so this may only use + - * / and sqrt, which give the same answer everywhere. Never use sin, cos or random here.
+const PR = 1.125, PDT = .002, PHEAD = 25, PFOOT = 75; // inches and seconds; the table is 100 by 50
+const PSEGS = (() => {
+  const half = [[3.7, 0, 47.1, 0], [3.7, 0, 1.3, -2.1], [47.1, 0, 47.7, -2.2], [52.9, 0, 96.3, 0], [96.3, 0, 98.7, -2.1], [52.9, 0, 52.3, -2.2]], end = [[0, 3.7, 0, 46.3], [0, 3.7, -2.1, 1.3], [0, 46.3, -2.1, 48.7]];
+  return [...half, ...half.map(([a, b, c, d]) => [a, 50 - b, c, 50 - d]), ...end, ...end.map(([a, b, c, d]) => [100 - a, b, 100 - c, d])];
+})();
+const PHOLES = [[-1.6, -1.6, 3.3], [101.6, -1.6, 3.3], [-1.6, 51.6, 3.3], [101.6, 51.6, 3.3], [50, -2.4, 2.6], [50, 52.4, 2.6]];
+const poolRun = (from, shot) => { // one shot, a step at a time: 'from' is a list of [number, x, y], with 0 for the white ball
+  const b = from.map(([n, x, y]) => ({ n, x, y, vx: 0, vy: 0, wx: 0, wy: 0, z: 0, go: false })), run = { balls: b, first: -1, pots: [], rail: false, hits: 0, steps: 0, done: false };
+  const cue = b.find(x => x.n === 0), len = Math.sqrt(shot.dx * shot.dx + shot.dy * shot.dy), q = shot.p / 100, V = 8 + 330 * q * q;
+  cue.vx = shot.dx / len * V; cue.vy = shot.dy / len * V; cue.wx = cue.vx * .15 * shot.top; cue.wy = cue.vy * .15 * shot.top; cue.z = V * shot.side * .05; cue.go = true;
+  const knock = (a, c) => {
+    let dx = c.x - a.x, dy = c.y - a.y, dd = dx * dx + dy * dy;
+    if (dd >= 4 * PR * PR) return;
+    const rx = c.vx - a.vx, ry = c.vy - a.vy, near = dx * rx + dy * ry;
+    if (near < 0) { // go back to the moment they touched, so angles come out right
+      const rr = rx * rx + ry * ry, t = Math.min(PDT, (near + Math.sqrt(near * near - rr * (dd - 4 * PR * PR))) / rr);
+      for (const o of [a, c]) { o.x -= o.vx * t; o.y -= o.vy * t; }
+      dx = c.x - a.x; dy = c.y - a.y; const d = Math.sqrt(dx * dx + dy * dy), nx = dx / d, ny = dy / d, j = .975 * (rx * nx + ry * ny);
+      a.vx += j * nx; a.vy += j * ny; c.vx -= j * nx; c.vy -= j * ny; a.go = c.go = true; run.hits++;
+      for (const o of [a, c]) { o.x += o.vx * t; o.y += o.vy * t; }
+      if (run.first < 0 && (a.n === 0 || c.n === 0)) run.first = a.n + c.n;
+    } else { const d = Math.sqrt(dd) || 1, k = (2 * PR - d) / 2 / d; a.x -= dx * k; a.y -= dy * k; c.x += dx * k; c.y += dy * k; }
+  };
+  run.step = () => {
+    if (run.done) return;
+    for (const o of b) if (o.go) { // slide until the ball rolls, then slow down
+      const ux = o.vx - o.wx, uy = o.vy - o.wy, u = Math.sqrt(ux * ux + uy * uy);
+      if (u > .6) { const k = 77 * PDT / u; o.vx -= ux * k; o.vy -= uy * k; o.wx += 2.5 * ux * k; o.wy += 2.5 * uy * k; }
+      else { const x = (5 * o.vx + 2 * o.wx) / 7, y = (5 * o.vy + 2 * o.wy) / 7, v = Math.sqrt(x * x + y * y), k = v > 13 * PDT ? 1 - 13 * PDT / v : 0; o.vx = o.wx = x * k; o.vy = o.wy = y * k; if (!k) { o.go = false; o.z = 0; } }
+      o.z *= .9985; o.x += o.vx * PDT; o.y += o.vy * PDT;
+    }
+    for (let i = 0; i < b.length; i++) for (let j = i + 1; j < b.length; j++) if (b[i].go || b[j].go) knock(b[i], b[j]);
+    for (let i = b.length - 1; i >= 0; i--) {
+      const o = b[i];
+      if (!o.go || (o.x > 1.2 && o.x < 98.8 && o.y > 1.2 && o.y < 48.8)) continue;
+      if (PHOLES.some(([x, y, r]) => (o.x - x) * (o.x - x) + (o.y - y) * (o.y - y) < r * r) || o.x < -4 || o.x > 104 || o.y < -4 || o.y > 54) { b.splice(i, 1); run.pots.push(o.n); continue; }
+      for (const [x1, y1, x2, y2] of PSEGS) {
+        const sx = x2 - x1, sy = y2 - y1, t = Math.max(0, Math.min(1, ((o.x - x1) * sx + (o.y - y1) * sy) / (sx * sx + sy * sy))), dx = o.x - x1 - sx * t, dy = o.y - y1 - sy * t, dd = dx * dx + dy * dy;
+        if (dd >= PR * PR || !dd) continue;
+        const d = Math.sqrt(dd), nx = dx / d, ny = dy / d, v = o.vx * nx + o.vy * ny;
+        o.x += nx * (PR - d); o.y += ny * (PR - d);
+        if (v >= 0) continue;
+        o.vx -= 1.75 * v * nx; o.vy -= 1.75 * v * ny; o.vx = o.vx * .97 + o.z * .6 * ny; o.vy = o.vy * .97 - o.z * .6 * nx; o.z *= .5; o.wx = o.vx; o.wy = o.vy;
+        if (run.first >= 0) run.rail = true;
+      }
+    }
+    if (++run.steps > 15000 || !b.some(o => o.go)) run.done = true;
+  };
+  return run;
+};
+const poolShot = u => { const [a, b] = u.split('@'), [dx, dy, p, side, top] = a.split(',').map(Number); return { dx, dy, p, side, top, at: b ? b.split(',').map(v => v / 100) : null }; };
+const poolFree = (balls, x, y, head) => x >= PR && x <= (head ? PHEAD : 100 - PR) && y >= PR && y <= 50 - PR && !balls.some(([n, a, b]) => n && (a - x) * (a - x) + (b - y) * (b - y) < 4 * PR * PR);
+const poolKind = n => n === 8 ? '8' : n > 8 ? 'stripes' : 'solids';
+const poolRack = round => {
+  let k = round * 7919 % 2147483647; const r = n => (k = k * 16807 % 2147483647) % n, deck = [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15];
+  for (let i = 13; i > 0; i--) { const j = r(i + 1); [deck[i], deck[j]] = [deck[j], deck[i]]; }
+  deck.splice(4, 0, 8); // the 8 goes in the middle, and the back corners get one of each kind
+  if (poolKind(deck[10]) === poolKind(deck[14])) { const j = deck.findIndex((n, i) => i !== 4 && i !== 10 && i < 14 && poolKind(n) !== poolKind(deck[10])); [deck[14], deck[j]] = [deck[j], deck[14]]; }
+  const out = [[0, PHEAD, 25]];
+  for (let row = 0, i = 0; row < 5; row++) for (let c = 0; c <= row; c++, i++) out.push([deck[i], PFOOT + row * 1.98 + r(100) / 5000, 25 + (c - row / 2) * 2.29 + (r(100) - 50) / 5000]);
+  return out;
+};
+const pool = (round = 1, s) => {
+  s = s || { t: 'w', balls: poolRack(round), own: null, hand: true, win: '', shots: [] };
+  const foe = c => c === 'w' ? 'b' : 'w', group = c => s.own ? (c === 'w' ? s.own : s.own === 'solids' ? 'stripes' : 'solids') : '';
+  const left = c => s.balls.filter(([n]) => n && poolKind(n) === group(c)).length, on8 = c => !!s.own && !left(c);
+  return {
+    turn: () => s.t, winner: () => s.win, group, left, on8, get balls() { return s.balls; }, get hand() { return s.hand; }, get shots() { return s.shots; }, get opening() { return !s.shots.length; },
+    move(u) {
+      const x = poolShot(u), me = s.t, opening = !s.shots.length, was8 = on8(me);
+      if (s.win || !(x.dx || x.dy) || x.p < 1 || x.p > 100 || Math.abs(x.side) > 10 || Math.abs(x.top) > 10 || !!x.at !== s.hand) throw Error('illegal');
+      if (x.at && !poolFree(s.balls, x.at[0], x.at[1], opening)) throw Error('illegal');
+      const from = x.at ? [[0, x.at[0], x.at[1]], ...s.balls.filter(([n]) => n)] : s.balls, run = poolRun(from, x);
+      while (!run.done) run.step();
+      let balls = run.balls.map(o => [o.n, o.x, o.y]), again = false, own = s.own, win = '', spot = false;
+      const pots = run.pots.filter(n => n), kinds = pots.filter(n => n !== 8).map(poolKind);
+      const foul = run.pots.includes(0) ? 'white' : run.first < 0 ? 'miss' : !opening && (was8 ? run.first !== 8 : s.own ? poolKind(run.first) !== group(me) : run.first === 8) ? 'wrong' : !opening && !pots.length && !run.rail ? 'rail' : '';
+      if (pots.includes(8)) {
+        if (opening) { spot = true; let a = PFOOT; while (!poolFree(balls, a, 25) || balls.some(([, p, q]) => (p - a) * (p - a) + (q - 25) * (q - 25) < 4 * PR * PR)) a += .25; balls.push([8, a, 25]); }
+        else win = was8 && !foul ? me : foe(me);
+      }
+      if (!win && !foul) {
+        if (opening || !s.own) again = kinds.length > 0 || spot; else again = kinds.includes(group(me));
+        if (!opening && !own && kinds.length) own = me === 'w' ? kinds[0] : kinds[0] === 'solids' ? 'stripes' : 'solids';
+      }
+      if (foul === 'white') balls = [[0, PHEAD, 25], ...balls];
+      const shot = { from, x, by: me, foul, pots, again, spot, set: own && !s.own ? (me === 'w' ? own : own === 'solids' ? 'stripes' : 'solids') : '', secs: run.steps * PDT, opening, was8 };
+      s = { ...s, balls, own, win, hand: !!foul, t: again ? me : foe(me), shots: [...s.shots, shot] };
+    }
+  };
+};
+
 // ---------- the board games (chess rules come from chess.js; X and O are the two players, w says who moves first)
-const BOARDS = ['chess', 'checkers', 'reversi', 'go', 'backgammon', 'shogi'], boardy = g => !!g && BOARDS.includes(g.g);
-const UNITS = { go: '[a-s]{2}|--', backgammon: 'R[1-6]{2}|[a-y][1-6]', shogi: '([a-i][1-9]){2}\\+?|[RBGSNLP]\\*[a-i][1-9]' }; // how one move is written; the rest are squares, like e2e4
-const unit = g => UNITS[g] || '([a-h][1-8]){2}[qrbn]?', isMove = (g, u) => typeof u === 'string' && new RegExp('^(' + unit(g) + ')$').test(u), isMoves = (g, m) => typeof m === 'string' && m.length < 6000 && new RegExp('^((' + unit(g) + ')( (?=.)|$))*$').test(m);
+const BOARDS = ['chess', 'checkers', 'reversi', 'go', 'backgammon', 'shogi', 'pool'], boardy = g => !!g && BOARDS.includes(g.g);
+const UNITS = { go: '[a-s]{2}|--', backgammon: 'R[1-6]{2}|[a-y][1-6]', shogi: '([a-i][1-9]){2}\\+?|[RBGSNLP]\\*[a-i][1-9]', pool: '-?\\d{1,5},-?\\d{1,5},\\d{1,3},-?\\d{1,2},-?\\d{1,2}(@\\d{1,5},\\d{1,5})?' }; // how one move is written; the rest are squares, like e2e4
+const unit = g => UNITS[g] || '([a-h][1-8]){2}[qrbn]?', isMove = (g, u) => typeof u === 'string' && new RegExp('^(' + unit(g) + ')$').test(u), isMoves = (g, m) => typeof m === 'string' && m.length < (g === 'pool' ? 20000 : 6000) && new RegExp('^((' + unit(g) + ')( (?=.)|$))*$').test(m);
 let Chess = null, seen = '~', brd = null, was = '', offer = '', asked = 0, inbox = Promise.resolve();
 const rules = import('https://cdn.jsdelivr.net/npm/chess.js@1.4.0/dist/esm/chess.js').then(m => !!(Chess = m.Chess), () => false);
 const NOCHESS = 'Chess couldn’t load. Check your connection and refresh.';
 const replay = (m, kind = kindOf(game)) => { // the position after these moves, or null if one is illegal
   if (m === seen && kind === was) return brd;
   const more = kind === was && seen !== '~' && m.startsWith(seen), from = more ? seen.length : 0;
-  if (!more) { brd = kind === 'checkers' ? checkers() : kind === 'reversi' ? reversi() : kind.startsWith('go') ? goBoard(+kind.slice(2)) : kind === 'backgammon' ? backgammon() : kind === 'shogi' ? shogi() : new Chess(); was = kind; }
-  try { for (const u of m.slice(from).split(' ')) if (u) brd.move(kind.startsWith('go') || UNITS[kind] ? u : { from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }); } catch { seen = '~'; return null; }
+  if (!more) { brd = kind === 'checkers' ? checkers() : kind === 'reversi' ? reversi() : kind.startsWith('go') ? goBoard(+kind.slice(2)) : kind === 'backgammon' ? backgammon() : kind === 'shogi' ? shogi() : kind.startsWith('pool') ? pool(+kind.slice(4)) : new Chess(); was = kind; }
+  try { for (const u of m.slice(from).split(' ')) if (u) brd.move(kind.startsWith('go') || kind.startsWith('pool') || UNITS[kind] ? u : { from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }); } catch { seen = '~'; return null; }
   seen = m;
   return brd;
 };
 const newBoard = g => ({ g, w: 'X', m: '', end: '', round: 1, X: 0, O: 0, D: 0 });
 const turnOf = () => (replay(game.m).turn() === 'w') === (game.w === 'X') ? 'X' : 'O';
 const result = () => { if (game.end) return game.end === 'draw' ? 'D' : other(game.end[1]); if (game.g === 'go') { if (game.ok !== 'XO') return ''; const p = goTally(); return p.black > p.white ? game.w : other(game.w); } const c = replay(game.m); if (c.winner) { const z = c.winner(); return z === 'w' ? game.w : z === 'b' ? other(game.w) : z; } return c.isCheckmate() ? other(turnOf()) : c.isDraw() ? 'D' : ''; };
-const settled = () => { const w = result(); if (w && w !== 'D') party(); keep(); draw(); };
+const cheer = () => { const s1 = game.g === 'pool' && !game.end && replay(game.m).shots.at(-1); if (s1) setTimeout(party, s1.secs * 1000 + 300); else party(); };
+const settled = () => { const w = result(); if (w && w !== 'D') cheer(); keep(); draw(); };
 const step = (u, who) => { if (result() || turnOf() !== who || counting()) return false; const m = (game.m + ' ' + u).trim(); if (!replay(m)) return false; game = { ...game, m }; offer = ''; settled(); goPause(); return true; };
 const finish = end => { if (result()) return; game = { ...game, end }; offer = ''; settled(); };
 const worth = () => { const c = game.end ? null : replay(game.m); return c && c.worth ? c.worth() : 1; };
@@ -434,10 +529,13 @@ const throwDice = who => { // the host's browser rolls for both players
   const n = game.m.length, u = 'R' + a + b;
   if (step(u, who)) tell('mv', { u, n });
 };
+let cueAim = null; // where the player at the table is pointing: { dx, dy, p, x, y }
+const hearAim = m => { if (game && game.g === 'pool' && m.round === game.round && ['dx', 'dy', 'p', 'x', 'y'].every(k => Number.isFinite(m[k]) && Math.abs(m[k]) < 1e5) && m.n === game.m.length) { cueAim = { dx: m.dx, dy: m.dy, p: m.p, x: m.x, y: m.y, n: m.n }; paint(); } };
 const chessMsg = m => {
   if (m.t === 'again' && m.round === game.round + 1) return rematch();
   if (m.round !== game.round) return;
   if (m.t === 'mv' && isMove(game.g, m.u) && m.n === game.m.length) { const roll = game.g === 'backgammon' && m.u[0] === 'R'; if (!roll || side === 'O') step(m.u, roll ? turnOf() : other(side)); }
+  else if (m.t === 'aim') { if (turnOf() !== side) { hearAim(m); if (side === 'X') toCrowd(m); } }
   else if (m.t === 'roll') { if (side === 'X' && m.n === game.m.length) throwDice('O'); }
   else if (m.t === 'goc') { if (side === 'X' && game.g === 'go') goCount(m.a, m.v, 'O'); }
   else if (m.t === 'count') { const g = { ...game, dead: m.dead, ok: m.ok, res: m.res }; if (side === 'O' && game.g === 'go' && valid(g)) { game = clean(g); if (game.ok === 'XO') party(); keep(); draw(); } }
@@ -537,7 +635,7 @@ const valid = g => {
   if (g.g === 'ludo') return ludoOk(g);
   if (g.g === 'sudoku') return LEVELS.some(l => l.value === g.lv) && typeof g.puz === 'string' && /^[1-9.]{81}$/.test(g.puz) && ['round', 'X', 'O', 'tx', 'to'].every(k => count(g[k])) && solve(g.puz, 2).length === 1;
   if (g.g === 'go') return [9, 13, 19].includes(g.n) && ['X', 'O'].includes(g.w) && ['', 'rX', 'rO'].includes(g.end) && ['round', 'X', 'O', 'D', 'res'].every(k => count(g[k])) && isMoves('go', g.m) && typeof g.dead === 'string' && g.dead.length < 1100 && /^([a-s]{2}( (?=.)|$))*$/.test(g.dead) && ['', 'X', 'O', 'XO'].includes(g.ok) && !!replay(g.m, kindOf(g));
-  if (boardy(g)) return (g.g !== 'chess' || !!Chess) && ['X', 'O'].includes(g.w) && ['', 'draw', 'rX', 'rO'].includes(g.end) && ['round', 'X', 'O', 'D'].every(k => count(g[k])) && isMoves(g.g, g.m) && !!replay(g.m, g.g);
+  if (boardy(g)) return (g.g !== 'chess' || !!Chess) && ['X', 'O'].includes(g.w) && ['', 'draw', 'rX', 'rO'].includes(g.end) && ['round', 'X', 'O', 'D'].every(k => count(g[k])) && isMoves(g.g, g.m) && !!replay(g.m, kindOf(g));
   return typeof g.b === 'string' && /^[XO.]{9}$/.test(g.b) && ['X', 'O'].includes(g.turn) && ['X', 'O'].includes(g.first) && ['X', 'O', 'D', 'seq'].every(k => count(g[k]));
 };
 const clean = g => g.g === 'ludo' ? ludoClean(g) : g.g === 'sudoku' ? { g: 'sudoku', lv: g.lv, puz: g.puz, round: g.round, X: g.X, O: g.O, tx: g.tx, to: g.to } : g.g === 'go' ? { g: 'go', n: g.n, w: g.w, m: g.m, end: g.end, round: g.round, X: g.X, O: g.O, D: g.D, dead: g.dead, ok: g.ok, res: g.res } : boardy(g) ? { g: g.g, w: g.w, m: g.m, end: g.end, round: g.round, X: g.X, O: g.O, D: g.D } : { g: 'ttt', b: g.b, turn: g.turn, first: g.first, X: g.X, O: g.O, D: g.D, seq: g.seq };
@@ -683,13 +781,13 @@ const see = async m => {
   const fresh = !game, before = won();
   game = clean(m.game); last = Number.isInteger(m.last) ? m.last : -1;
   ui.show = { up: !!m.up, n: { X: +(m.n || {}).X || 0, O: +(m.n || {}).O || 0 } }; ui.crowd = count(m.c) ? m.c : 1;
-  if (!fresh && !before && won() && won() !== 'D') party();
+  if (!fresh && !before && won() && won() !== 'D') { if (boardy(game)) cheer(); else party(); }
   draw();
 };
 const watch = c => {
   c.onopen = () => { clearTimeout(timer); heard = Date.now(); hi(); draw(); };
   c.onclose = draw;
-  c.onmessage = e => { heard = Date.now(); let m; try { m = JSON.parse(e.data); } catch { return; } inbox = inbox.then(() => studio.key && ['up', 'look', 'end'].includes(m.t) ? studioHear(m) : m.t === 'chat' ? hearChat(m.x, ['X', 'O'].includes(m.by) ? m.by : 'a', m.n) : m.t === 'show' ? see(m) : null).catch(() => {}); };
+  c.onmessage = e => { heard = Date.now(); let m; try { m = JSON.parse(e.data); } catch { return; } inbox = inbox.then(() => studio.key && ['up', 'look', 'end'].includes(m.t) ? studioHear(m) : m.t === 'chat' ? hearChat(m.x, ['X', 'O'].includes(m.by) ? m.by : 'a', m.n) : m.t === 'show' ? see(m) : m.t === 'aim' ? hearAim(m) : null).catch(() => {}); };
 };
 const reset = s => { hangUp(); if (air.key) goOff(); side = s; game = mine = null; chat = []; met = false; ui.screen = 'play'; ui.crowd = 0; ui.show = { n: {}, up: false }; paint(); };
 const takeSeat = () => { reset('O'); drop(); if (ws) ws.close(); };
@@ -839,6 +937,7 @@ const Home = () => {
       h(Tabs.Panel, { value: 'go', className: 'panel' }, h('p', null, 'Surround empty space and capture stones with no room left. Most area wins, and white gets 6.5 extra for going second.'), h(Level, { value: gn, onChange: setGn, items: GOSIZE, label: 'Board size' }), h(Button, { className: 'btn', onClick: () => host(newGo(gn)) }, 'Play with a friend')),
       h(Tabs.Panel, { value: 'backgammon', className: 'panel' }, h('p', null, 'Race all 15 checkers home and off the board. Land on a lone checker to send it back to the start.'), h(Button, { className: 'btn', onClick: () => host(newBoard('backgammon')) }, 'Play with a friend')),
       h(Tabs.Panel, { value: 'shogi', className: 'panel' }, h('p', null, 'Japanese chess. Pieces you capture join your side, and you can drop them back on the board.'), h(Button, { className: 'btn', onClick: () => host(newBoard('shogi')) }, 'Play with a friend')),
+      h(Tabs.Panel, { value: 'pool', className: 'panel' }, h('p', null, '8-ball pool. Pot all your solids or stripes, then the black 8 to win.'), h(Button, { className: 'btn', onClick: () => host(newBoard('pool')) }, 'Play with a friend')),
       h(Tabs.Panel, { value: 'ludo', className: 'panel' }, h('p', null, 'For 2 to 10 players. The board grows an arm for each person, and computer players can fill in.'), h(Button, { className: 'btn', onClick: () => host(newLudo(myName() || 'Player 1')) }, 'Open a room')),
       h(Tabs.Panel, { value: 'sudoku', className: 'panel' }, h('p', null, 'You both get the same puzzle. First to finish wins. Or solve one on your own.'),
         h(Level, { value: lv, onChange: setLv }),
@@ -859,7 +958,7 @@ const Wait = () => {
   const [copied, setCopied] = React.useState('');
   return h('section', null, h('h1', null, 'Send this to a friend'), h('p', { className: 'code' }, room),
     h('p', null, (game.g === 'sudoku' ? 'The Sudoku race' : 'The game') + ' starts by itself when they open the link. Anyone after that joins the audience. Keep this page open.'),
-    navigator.share && h(Button, { className: 'btn', onClick: () => navigator.share({ title: 'Play with me', text: game.g === 'sudoku' ? 'Race me at Sudoku' : boardy(game) ? 'Play me at ' + game.g : 'Play me at tic-tac-toe', url: link() }).catch(() => {}) }, 'Share link'),
+    navigator.share && h(Button, { className: 'btn', onClick: () => navigator.share({ title: 'Play with me', text: game.g === 'sudoku' ? 'Race me at Sudoku' : boardy(game) ? 'Play me at ' + (game.g === 'pool' ? '8-ball pool' : game.g) : 'Play me at tic-tac-toe', url: link() }).catch(() => {}) }, 'Share link'),
     h(Button, { className: 'btn alt', onClick: async () => { try { await navigator.clipboard.writeText(link()); setCopied('Copied'); } catch { setCopied(link()); } setTimeout(() => setCopied(''), 3000); } }, copied || 'Copy link'),
     h('p', { role: 'status' }, ui.off));
 };
@@ -920,7 +1019,7 @@ const Disc = ({ kind, t, c }) => h('svg', { viewBox: '0 0 40 40', className: 'di
 const Man = x => h(x.kind === 'chess' ? Piece : Disc, x);
 const called = (kind, x) => kind === 'chess' ? (x.color === 'w' ? 'white ' : 'black ') + NAMES[x.type] : kind === 'checkers' ? (x.color === 'w' ? 'red ' : 'white ') + (x.type === 'k' ? 'king' : 'piece') : (x.color === 'w' ? 'dark' : 'light') + ' disc';
 const Tally = ({ c, kind, col, name }) => h('div', { className: 'taken tally' }, h(Disc, { kind, t: 'm', c: col }), c.tally(col), h('small', null, name));
-const GAMES = [['ttt', 'Tic-tac-toe', () => h(Mark, { s: 'X' })], ['chess', 'Chess', () => h(Piece, { t: 'n', c: 'w' })], ['checkers', 'Checkers', () => h(Disc, { kind: 'checkers', t: 'k', c: 'w' })], ['reversi', 'Reversi', () => h('svg', { viewBox: '0 0 40 40', 'aria-hidden': true }, h('circle', { cx: 15, cy: 16, r: 12, fill: '#fff4ec' }), h('circle', { cx: 25, cy: 25, r: 12, fill: '#0a1f1f', stroke: '#ffdccf', strokeWidth: 1.5 }))], ['go', 'Go', () => h('svg', { viewBox: '0 0 40 40', 'aria-hidden': true }, h('rect', { x: 3, y: 3, width: 34, height: 34, rx: 6, fill: '#e9b978' }), h('path', { d: 'M12 3v34M28 3v34M3 12h34M3 28h34', stroke: '#6b431c', strokeWidth: 1.6 }), h('circle', { cx: 12, cy: 12, r: 7.500, fill: '#0a1f1f' }), h('circle', { cx: 28, cy: 28, r: 7.500, fill: '#fff' }), h('circle', { cx: 28, cy: 12, r: 7.500, fill: '#0a1f1f' }))], ['backgammon', 'Backgammon', () => h('svg', { viewBox: '0 0 40 40', 'aria-hidden': true }, h('rect', { x: 3, y: 3, width: 34, height: 34, rx: 6, fill: '#1b6b64' }), h('path', { d: 'M5 3h10l-5 20zM25 3h10l-5 20z', fill: '#ffdc9a' }), h('path', { d: 'M15 37h10l-5-20z', fill: '#7fd6c2' }), h('circle', { cx: 10, cy: 31, r: 5.5, fill: '#ff6f52' }), h('circle', { cx: 30, cy: 31, r: 5.5, fill: '#fff4ec' }))], ['shogi', 'Shogi', () => h(Koma, { t: 'K', c: 'w', kanji: true })], ['ludo', 'Ludo', () => h(Die, { v: 5 })], ['sudoku', 'Sudoku', () => h('svg', { viewBox: '0 0 40 40', 'aria-hidden': true }, h('path', { d: 'M5 5h30v30H5zM15 5v30M25 5v30M5 15h30M5 25h30', fill: 'none', stroke: '#7fd6c2', strokeWidth: 2.2 }), h('path', { d: 'M16 16h8v8h-8z', fill: '#ff6f52' }))]];
+const GAMES = [['ttt', 'Tic-tac-toe', () => h(Mark, { s: 'X' })], ['chess', 'Chess', () => h(Piece, { t: 'n', c: 'w' })], ['checkers', 'Checkers', () => h(Disc, { kind: 'checkers', t: 'k', c: 'w' })], ['reversi', 'Reversi', () => h('svg', { viewBox: '0 0 40 40', 'aria-hidden': true }, h('circle', { cx: 15, cy: 16, r: 12, fill: '#fff4ec' }), h('circle', { cx: 25, cy: 25, r: 12, fill: '#0a1f1f', stroke: '#ffdccf', strokeWidth: 1.5 }))], ['go', 'Go', () => h('svg', { viewBox: '0 0 40 40', 'aria-hidden': true }, h('rect', { x: 3, y: 3, width: 34, height: 34, rx: 6, fill: '#e9b978' }), h('path', { d: 'M12 3v34M28 3v34M3 12h34M3 28h34', stroke: '#6b431c', strokeWidth: 1.6 }), h('circle', { cx: 12, cy: 12, r: 7.500, fill: '#0a1f1f' }), h('circle', { cx: 28, cy: 28, r: 7.500, fill: '#fff' }), h('circle', { cx: 28, cy: 12, r: 7.500, fill: '#0a1f1f' }))], ['backgammon', 'Backgammon', () => h('svg', { viewBox: '0 0 40 40', 'aria-hidden': true }, h('rect', { x: 3, y: 3, width: 34, height: 34, rx: 6, fill: '#1b6b64' }), h('path', { d: 'M5 3h10l-5 20zM25 3h10l-5 20z', fill: '#ffdc9a' }), h('path', { d: 'M15 37h10l-5-20z', fill: '#7fd6c2' }), h('circle', { cx: 10, cy: 31, r: 5.5, fill: '#ff6f52' }), h('circle', { cx: 30, cy: 31, r: 5.5, fill: '#fff4ec' }))], ['shogi', 'Shogi', () => h(Koma, { t: 'K', c: 'w', kanji: true })], ['pool', '8-ball pool', () => h(BallPic, { n: 8 })], ['ludo', 'Ludo', () => h(Die, { v: 5 })], ['sudoku', 'Sudoku', () => h('svg', { viewBox: '0 0 40 40', 'aria-hidden': true }, h('path', { d: 'M5 5h30v30H5zM15 5v30M25 5v30M5 15h30M5 25h30', fill: 'none', stroke: '#7fd6c2', strokeWidth: 2.2 }), h('path', { d: 'M16 16h8v8h-8z', fill: '#ff6f52' }))]];
 const Taken = ({ c, col }) => { const left = { p: 8, n: 2, b: 2, r: 2, q: 1 }; c.board().flat().forEach(x => { if (x && x.color === col && x.type !== 'k') left[x.type]--; }); return h('div', { className: 'taken' }, ['q', 'r', 'b', 'n', 'p'].flatMap(t => Array.from({ length: Math.max(0, left[t]) }, (_, i) => h(Piece, { key: t + i, t, c: col })))); };
 const Resign = ({ up }) => h(AlertDialog.Root, null, h(AlertDialog.Trigger, { className: 'btn alt', disabled: !up }, 'Resign'), h(AlertDialog.Portal, null, h(AlertDialog.Backdrop, { className: 'back' }), h(AlertDialog.Popup, { className: 'dlg' }, h(AlertDialog.Title, null, 'Resign this game?'), h(AlertDialog.Description, null, 'Your friend gets the win.'),
             h('div', { className: 'tools two' }, h(AlertDialog.Close, { className: 'btn alt' }, 'Keep playing'), h(AlertDialog.Close, { className: 'btn', onClick: () => { tell('resign'); finish('r' + side); } }, 'Resign')))));
@@ -1072,6 +1171,109 @@ const ShogiGame = () => {
     h(Dialog.Root, { open: !!asking && my, onOpenChange: o => { if (!o) setAsk(''); } }, h(Dialog.Portal, null, h(Dialog.Backdrop, { className: 'back' }), h(Dialog.Popup, { className: 'dlg' }, asking && h(React.Fragment, null, h(Dialog.Title, null, 'Promote your ' + title1(asking).toLowerCase() + '?'), h(Dialog.Description, null, 'It would then move ' + ways({ ...asking, p: true }).replace('moves ', '') + '.'),
       h('div', { className: 'tools two' }, h(Button, { className: 'btn alt', onClick: () => go(ask) }, 'Keep as is'), h(Button, { className: 'btn', onClick: () => go(ask + '+') }, 'Promote')))))));
 };
+const CLOTH = ['#fff8ee', '#f7c62f', '#2f66db', '#e23b2c', '#8646bd', '#f58a1f', '#1fa05c', '#96293a', '#141414'];
+const tint = n => CLOTH[n > 8 ? n - 8 : n];
+const BallPic = ({ n }) => h('svg', { viewBox: '0 0 40 40', 'aria-hidden': true }, h('circle', { cx: 20, cy: 20, r: 18, fill: n > 8 ? CLOTH[0] : tint(n) }), n > 8 && h('path', { d: 'M4.500 11h31a18 18 0 0 1 0 18h-31a18 18 0 0 1 0-18z', fill: tint(n) }), h('circle', { cx: 20, cy: 20, r: 9, fill: '#fff8ee' }), h('text', { x: 20, y: 25, textAnchor: 'middle', fontSize: 14, fontWeight: 700, fontFamily: 'Outfit,sans-serif', fill: '#141414' }, n));
+const poolGuide = (balls, x, y, dx, dy) => { // what the white ball meets first
+  let t = 1e9, hit = null;
+  for (const [n, a, b] of balls) if (n) { const px = a - x, py = b - y, m = px * dx + py * dy, d2 = px * px + py * py - m * m, r2 = 4 * PR * PR; if (m > 0 && d2 < r2) { const v = m - Math.sqrt(r2 - d2); if (v < t) { t = v; hit = [n, a, b]; } } }
+  for (const [v, lo, hi] of [[dx, x, 100], [dy, y, 50]]) if (v) { const k = ((v > 0 ? hi - PR : PR) - lo) / v; if (k >= 0 && k < t) { t = k; hit = null; } }
+  return { x: x + dx * t, y: y + dy * t, hit };
+};
+const drawPool = (cv, tall, balls, o) => {
+  const box = cv.getBoundingClientRect(), dpr = Math.min(3, devicePixelRatio || 1) * (studio.key ? 1.5 : 1), W = Math.round(cv.clientWidth * dpr), H = Math.round(cv.clientHeight * dpr); if (!W || !box.width) return;
+  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+  const g = cv.getContext('2d'), k = W / (tall ? 60 : 110);
+  g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, H);
+  if (tall) g.setTransform(0, -k, k, 0, 5 * k, 105 * k); else g.setTransform(k, 0, 0, k, 5 * k, 5 * k);
+  const disc = (x, y, r, c) => { g.fillStyle = c; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); }, line1 = (pts, c, w, dash = []) => { g.strokeStyle = c; g.lineWidth = w; g.setLineDash(dash); g.beginPath(); pts.forEach(([a, b], i) => i ? g.lineTo(a, b) : g.moveTo(a, b)); g.stroke(); g.setLineDash([]); };
+  g.fillStyle = '#6b431c'; g.beginPath(); g.roundRect(-5, -5, 110, 60, 4); g.fill();
+  g.fillStyle = '#12796d'; g.fillRect(-2.2, -2.2, 104.4, 54.4);
+  for (const [x, y] of PHOLES) disc(x, y, x === 50 ? 2.6 : 3.3, '#04100f');
+  g.fillStyle = '#0c5a51';
+  for (const [x1, x2] of [[3.7, 47.1], [52.9, 96.3]]) { const a = x1 < 50 ? 1.3 : 52.3, b = x2 < 50 ? 47.7 : 98.7; for (const [y, z] of [[0, -2.2], [50, 52.2]]) { g.beginPath(); g.moveTo(x1, y); g.lineTo(x2, y); g.lineTo(b, z); g.lineTo(a, z); g.fill(); } }
+  for (const [x, z] of [[0, -2.2], [100, 102.2]]) { g.beginPath(); g.moveTo(x, 3.7); g.lineTo(x, 46.3); g.lineTo(z, 48.7); g.lineTo(z, 1.3); g.fill(); }
+  for (const i of [12.5, 25, 37.5, 62.5, 75, 87.5]) for (const y of [-3.6, 53.6]) disc(i, y, .45, '#ffdc9a');
+  for (const i of [12.5, 25, 37.5]) for (const x of [-3.6, 103.6]) disc(x, i, .45, '#ffdc9a');
+  line1([[PHEAD, 0], [PHEAD, 50]], '#ffffff26', .3); disc(PFOOT, 25, .45, '#ffffff40');
+  if (o.zone) { g.fillStyle = '#ffffff14'; g.fillRect(0, 0, o.zone, 50); }
+  const c = balls.find(b => !b[0]);
+  if (o.aim && c) {
+    const [, x, y] = c, { dx, dy } = o.aim, v = poolGuide(balls, x, y, dx, dy);
+    line1([[x + dx * PR, y + dy * PR], [v.x, v.y]], '#ffffffcc', .32, [1.2, .9]);
+    g.strokeStyle = '#ffffffe0'; g.lineWidth = .3; g.beginPath(); g.arc(v.x, v.y, PR, 0, 7); g.stroke();
+    if (v.hit) { const nx = (v.hit[1] - v.x) / 2 / PR, ny = (v.hit[2] - v.y) / 2 / PR, m = dx * nx + dy * ny, tx = dx - nx * m, ty = dy - ny * m; line1([[v.hit[1], v.hit[2]], [v.hit[1] + nx * (3 + 9 * m), v.hit[2] + ny * (3 + 9 * m)]], '#ffdc9a', .42); line1([[v.x, v.y], [v.x + tx * 9, v.y + ty * 9]], '#ffffff80', .3); }
+  }
+  for (const [n, x, y] of balls) {
+    disc(x + .18, y + .28, PR, '#00000050');
+    disc(x, y, PR, n > 8 ? CLOTH[0] : tint(n));
+    if (n > 8) { g.save(); g.beginPath(); g.arc(x, y, PR, 0, 7); g.clip(); g.fillStyle = tint(n); if (tall) g.fillRect(x - PR * .55, y - 2, PR * 1.1, 4); else g.fillRect(x - 2, y - PR * .55, 4, PR * 1.1); g.restore(); }
+    if (n && k * PR / dpr * (studio.key ? 1.5 : 1) > 7.5) { disc(x, y, PR * .52, '#fff8ee'); g.save(); g.translate(x, y); if (tall) g.rotate(Math.PI / 2); g.fillStyle = '#141414'; g.font = '700 ' + PR * .78 + 'px Outfit,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(n, 0, .05); g.restore(); }
+    else if (n) disc(x - .32, y - .32, .24, '#ffffffb0');
+  }
+  if (o.aim && c) { const [, x, y] = c, { dx, dy, p } = o.aim, a = PR + .8 + p * .07; g.lineCap = 'round'; line1([[x - dx * a, y - dy * a], [x - dx * (a + 34), y - dy * (a + 34)]], '#d9a05b', .85); line1([[x - dx * a, y - dy * a], [x - dx * (a + 1), y - dy * (a + 1)]], '#7fd6c2', .85); g.lineCap = 'butt'; }
+  if (o.hand && c) { g.strokeStyle = o.bad ? '#ff6f52' : '#ffdc9a'; g.lineWidth = .4; g.beginPath(); g.arc(c[1], c[2], PR + 1.1, 0, 7); g.stroke(); }
+};
+const FOULS = { white: 'potted the white ball', miss: 'didn’t hit a ball', wrong: 'hit the wrong ball first', rail: 'hit no cushion after the contact' };
+const PoolGame = () => {
+  const c = replay(game.m), w0 = result(), up = linked(), all = c.shots.length;
+  const [shown, setShown] = React.useState(all), [aim, setAim] = React.useState(null), [place, setPlace] = React.useState([PHEAD, 25]), [power, setPower] = React.useState(all ? 45 : 90), [spin, setSpin] = React.useState([0, 0]), [tall, setTall] = React.useState(false);
+  const cv = React.useRef(null), drag = React.useRef(null), live1 = React.useRef(null), sent = React.useRef(0);
+  const moving = shown < all && !game.end, w = moving ? '' : w0, my = !w && !moving && up && side !== 'W' && turnOf() === side, hand = c.hand && !w && !moving;
+  React.useEffect(() => { const fit = () => setTall(!studio.key && innerWidth < 900 && innerWidth <= innerHeight); fit(); addEventListener('resize', fit); return () => removeEventListener('resize', fit); }, []);
+  React.useEffect(() => { // play back a shot in real time
+    if (!moving) return;
+    const s1 = c.shots[shown], run = poolRun(s1.from, s1.x); let id, t0 = 0; cueAim = null;
+    const tick = t => { t0 = t0 || t; const want = Math.min(15000, (t - t0) / 1000 / PDT); while (!run.done && run.steps < want) run.step(); live1.current = run.balls.map(o => [o.n, o.x, o.y]); if (cv.current) drawPool(cv.current, tall, live1.current, {}); if (run.done) { live1.current = null; setAim(null); setPower(45); setSpin([0, 0]); setPlace([PHEAD, 25]); setShown(n => n + 1); } else id = requestAnimationFrame(tick); };
+    if (document.hidden) { setShown(all); return; }
+    id = requestAnimationFrame(tick); return () => cancelAnimationFrame(id);
+  }, [moving, shown, tall]);
+  const spotted = hand && my ? place : hand && cueAim && cueAim.n === game.m.length ? [cueAim.x, cueAim.y] : null, rest = c.balls.filter(b => b[0]), white = c.balls.find(b => !b[0]);
+  const now = moving ? (live1.current || c.shots[shown].from) : hand ? [[0, ...(spotted || [PHEAD, 25])], ...rest] : c.balls, me = now.find(b => !b[0]), bad = hand && my && !poolFree(c.balls, place[0], place[1], c.opening);
+  // start by pointing at the nearest ball that's allowed
+  const mineNow = c.turn(), ok = rest.filter(([n]) => c.on8(mineNow) ? n === 8 : c.group(mineNow) ? poolKind(n) === c.group(mineNow) : n !== 8), first = me && (c.opening ? rest.find(b => b[1] < PFOOT + .5) : [...(ok.length ? ok : rest)].sort((a, b) => Math.hypot(a[1] - me[1], a[2] - me[2]) - Math.hypot(b[1] - me[1], b[2] - me[2]))[0]);
+  const ang = aim !== null ? aim : first && me ? Math.atan2(first[2] - me[2], first[1] - me[1]) : 0, ux = Math.cos(ang), uy = Math.sin(ang);
+  const theirs = !my && !moving && !w && cueAim && cueAim.n === game.m.length ? { dx: cueAim.dx / 1e4, dy: cueAim.dy / 1e4, p: cueAim.p } : null;
+  React.useEffect(() => { if (moving || !cv.current) return; const go = () => cv.current && drawPool(cv.current, tall, now, { aim: my && !bad ? { dx: ux, dy: uy, p: power } : theirs, hand: hand && my, bad, zone: hand && my && c.opening ? PHEAD : 0 }); go(); const r = new ResizeObserver(go); r.observe(cv.current); return () => r.disconnect(); });
+  React.useEffect(() => { // let the others see me aim
+    if (!my) return;
+    const t = setTimeout(() => { sent.current = Date.now(); const m = { t: 'aim', round: game.round, n: game.m.length, dx: Math.round(ux * 1e4), dy: Math.round(uy * 1e4), p: power, x: me[1], y: me[2] }; send(m); if (side === 'X') toCrowd(m); }, Math.max(0, 110 - (Date.now() - sent.current)));
+    return () => clearTimeout(t);
+  }, [my, ang, power, place, game.m]);
+  const at = e => { const r = cv.current.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height; return tall ? [105 - y * 110, x * 60 - 5] : [x * 110 - 5, y * 60 - 5]; };
+  const down = e => { if (!my) return; e.currentTarget.setPointerCapture(e.pointerId); const p = at(e), far = Math.hypot(p[0] - me[1], p[1] - me[2]); drag.current = { p, start: p, moved: false, a: ang, white: hand && far < 6.5, off: [me[1] - p[0], me[2] - p[1]] }; };
+  const slide = e => {
+    const d = drag.current; if (!d || !my) return; const p = at(e); if (Math.hypot(p[0] - d.start[0], p[1] - d.start[1]) > 1.2) d.moved = true;
+    if (d.white) { if (!d.moved) return; const q = [Math.min(c.opening ? PHEAD : 100 - PR, Math.max(PR, p[0] + d.off[0])), Math.min(50 - PR, Math.max(PR, p[1] + d.off[1]))].map(v => Math.round(v * 100) / 100); setPlace(q); return; }
+    let t = Math.atan2(p[1] - me[2], p[0] - me[1]) - Math.atan2(d.p[1] - me[2], d.p[0] - me[1]); if (t > Math.PI) t -= 2 * Math.PI; if (t < -Math.PI) t += 2 * Math.PI;
+    d.a += t * .7; d.p = p; if (d.moved) setAim(d.a);
+  };
+  const lift = () => { const d = drag.current; drag.current = null; if (d && my && !d.moved && !d.white) setAim(Math.atan2(d.start[1] - me[2], d.start[0] - me[1])); };
+  const keys = e => { const t = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (t && my) { e.preventDefault(); setAim(ang + t * (e.shiftKey ? .05 : .004)); } };
+  const shoot = () => { const n = game.m.length, u = [Math.round(ux * 1e4), Math.round(uy * 1e4), power, spin[0], spin[1]].join() + (hand ? '@' + place.map(v => Math.round(v * 100)).join() : ''); if (my && !bad && live() && step(u, side)) tell('mv', { u, n }); };
+  const colour = s1 => c.group(game.w === s1 ? 'w' : 'b'), seat1 = s1 => game.w === s1 ? 'w' : 'b', whose = k => (k === 'w') === (game.w === 'X') ? 'X' : 'O';
+  const Player = s1 => h('div', { className: !w && !moving && turnOf() === s1 ? 'on' : '' }, h(Pal, { s: s1 }, !moving && colour(s1) ? h(BallPic, { n: c.on8(seat1(s1)) ? 8 : colour(s1) === 'solids' ? 3 : 11 }) : h('i')), h('span', null, h('small', null, who(s1)), h('b', null, game[s1] + (w === s1 ? 1 : 0))));
+  const l = c.shots[moving ? shown : all - 1], by = l && whose(l.by), sub1 = by === side ? 'You' : by && they(by), own1 = by === side ? 'your' : 'their';
+  const note = !l || moving ? '' : l.foul ? sub1 + ' ' + FOULS[l.foul] + '. ' : l.set ? sub1 + (by === side ? ' have ' : ' has ') + l.set + '. ' : l.spot ? 'The 8 went in on the break, so it’s back on the table. ' : '';
+  const why = game.end && w ? quit(w) : w ? (l.was8 && !l.foul ? '' : by === side ? (l.was8 ? 'You fouled on the 8. ' : 'You potted the 8 too soon. ') : they(by) + (l.was8 ? ' fouled on the 8. ' : ' potted the 8 too soon. ')) + wins(w) : '';
+  const said = moving ? (l.opening ? (by === side ? 'You break' : they(by) + ' breaks') : by === side ? 'Nice and steady' : they(by) + ' shoots') : note + (my ? (c.opening ? 'Your break. Drag to aim' : hand ? 'Place the white ball anywhere' : c.on8('w' === mineNow ? 'w' : 'b') ? 'Go for the 8!' : 'Your turn') : turns(turnOf()));
+  const table = moving ? live1.current || c.shots[shown].from : c.balls, tray = s1 => { const k = colour(s1), list = k && !moving ? c.balls.filter(([n]) => n && poolKind(n) === k).map(b => b[0]).sort((a, b) => a - b) : []; return h('div', { className: 'tray', key: s1, role: 'img', 'aria-label': who(s1) + ': ' + (k ? k + ', ' + list.length + ' left' : 'no group yet') }, list.length ? list.map(n => h(BallPic, { key: n, n })) : k && !moving ? h(BallPic, { n: 8 }) : h('small', null, k ? '' : 'No group yet')); };
+  const Pad = h(Dialog.Root, null, h(Dialog.Trigger, { className: 'spin1', disabled: !my, 'aria-label': 'Spin' }, h('span', { style: { left: 50 + spin[0] * 3.2 + '%', top: 50 - spin[1] * 3.2 + '%' } }), h('small', null, 'Spin')),
+    h(Dialog.Portal, null, h(Dialog.Backdrop, { className: 'back' }), h(Dialog.Popup, { className: 'dlg' }, h(Dialog.Title, null, 'Spin'), h(Dialog.Description, null, 'Tap where the cue hits. High rolls on after contact, low pulls back, and the sides change how it leaves a cushion.'),
+      h(Button, { className: 'cueball', 'aria-label': 'Side ' + spin[0] + ', height ' + spin[1] + '. Use the arrow keys to change it', onPointerDown: e => { e.currentTarget.setPointerCapture(e.pointerId); padSet(e); }, onPointerMove: e => { if (e.buttons) padSet(e); }, onKeyDown: e => { const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key]; if (d) { e.preventDefault(); setSpin(([a, b]) => [a + d[0], b + d[1]].map(v => Math.max(-9, Math.min(9, v)))); } } }, h('span', { style: { left: 50 + spin[0] * 3.6 + '%', top: 50 - spin[1] * 3.6 + '%' } })),
+      h('div', { className: 'tools two' }, h(Button, { className: 'btn alt', onClick: () => setSpin([0, 0]) }, 'Centre'), h(Dialog.Close, { className: 'btn' }, 'Done')))));
+  const padSet = e => { const r = e.currentTarget.getBoundingClientRect(); let x = ((e.clientX - r.left) / r.width - .5) / .036, y = -((e.clientY - r.top) / r.height - .5) / .036; const d = Math.hypot(x, y); if (d > 10) { x *= 10 / d; y *= 10 / d; } setSpin([Math.round(x), Math.round(y)]); };
+  return h('section', { className: 'chess' }, h('div', { className: 'score' }, Player('X'), h('small', null, 'vs'), Player('O')),
+    h('p', { id: 'say', 'aria-live': 'polite' }, ui.fault || why || (!up ? waiting() : said)),
+    h('div', { className: 'trays' }, tray('X'), tray('O')),
+    h('div', { id: 'pool', className: tall ? 'tall' : 'flat' },
+      h('canvas', { ref: cv, tabIndex: my ? 0 : -1, role: 'img', 'aria-label': 'Pool table, ' + (table.length - 1) + ' balls left.' + (my ? ' Left and right arrow keys aim.' : ''), 'data-sum': c.balls.map(b => b[0] + ':' + b[1].toFixed(9) + ',' + b[2].toFixed(9)).join(' '), 'data-still': !moving, onPointerDown: down, onPointerMove: slide, onPointerUp: lift, onPointerCancel: () => { drag.current = null; }, onKeyDown: keys }),
+      side !== 'W' && !w && h('div', { className: 'gear' }, Pad,
+        h(Slider.Root, { value: power, min: 1, max: 100, orientation: tall ? 'vertical' : 'horizontal', disabled: !my, onValueChange: setPower, className: 'pow' }, h(Slider.Control, { className: 'powc' }, h(Slider.Track, { className: 'powt' }, h(Slider.Indicator, { className: 'powi' }), h(Slider.Thumb, { className: 'powb', 'aria-label': 'Power' })))),
+        h(Button, { className: 'btn', disabled: !my || bad, focusableWhenDisabled: true, onClick: shoot }, 'Shoot'))),
+    ui.help && h('p', { className: 'small' }, ui.help),
+    side === 'W' ? null : w ? up && h(Button, { className: 'btn', onClick: () => { rematch(); send({ t: 'again', round: game.round }); } }, 'Play again') : h(Resign, { up }));
+};
 const HUES = ['#ff5b4d', '#3fbf6b', '#ffc93c', '#4b93ff', '#b874ff', '#ff9430', '#ff86c8', '#2fd0d0', '#bd8a5e', '#dfe7ec'];
 const PIPS = [[], [4], [0, 8], [0, 4, 8], [0, 2, 6, 8], [0, 2, 4, 6, 8], [0, 2, 3, 5, 6, 8]];
 const Die = ({ v, hue = '#fff4ec' }) => h('svg', { viewBox: '0 0 40 40', className: 'die', 'aria-hidden': true }, h('rect', { x: 3, y: 3, width: 34, height: 34, rx: 8, fill: hue }), PIPS[v].map(i => h('circle', { key: i, cx: 11 + i % 3 * 9, cy: 11 + Math.floor(i / 3) * 9, r: 3.4, fill: '#2a0f09' })));
@@ -1205,7 +1407,7 @@ const Play = () => h(React.Fragment, null,
   h(Stage),
   side === 'W' && game && !isLudo() && live() && !ui.show.up && h(Button, { className: 'btn alt', onClick: takeSeat }, 'Take the empty seat'),
   game && mode === 'room' && h(Dock));
-const Stage = () => !game ? h('section', null, h('p', { id: 'say', 'aria-live': 'polite' }, ui.fault || 'Connecting'), ui.help && h('p', { className: 'small' }, ui.help)) : h(isLudo() ? LudoRoom : game.g === 'sudoku' ? (side === 'W' ? SudokuShow : Sudoku) : game.g === 'go' ? GoGame : game.g === 'backgammon' ? BackGame : game.g === 'shogi' ? ShogiGame : boardy(game) ? ChessGame : Ttt, { key: isLudo() ? 'ludo' : side + (game.puz || game.g + (game.round || '')) });
+const Stage = () => !game ? h('section', null, h('p', { id: 'say', 'aria-live': 'polite' }, ui.fault || 'Connecting'), ui.help && h('p', { className: 'small' }, ui.help)) : h(isLudo() ? LudoRoom : game.g === 'sudoku' ? (side === 'W' ? SudokuShow : Sudoku) : game.g === 'go' ? GoGame : game.g === 'backgammon' ? BackGame : game.g === 'shogi' ? ShogiGame : game.g === 'pool' ? PoolGame : boardy(game) ? ChessGame : Ttt, { key: isLudo() ? 'ludo' : side + (game.puz || game.g + (game.round || '')) });
 const Comments = () => {
   const [text, setText] = React.useState(''), [room, setRoom] = React.useState({}), view = React.useRef(null), up = reach();
   const open = o => { ui.chat = o; ui.unread = 0; ui.peek = ''; paint(); };
