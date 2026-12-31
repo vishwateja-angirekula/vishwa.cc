@@ -487,7 +487,7 @@ const nameOk = x => line1(x).slice(0, 14);
 const link2 = { id: '' }; // who is on the host's first link
 const seatId = () => { const k = 'ttt:' + room + ':L'; let v = load(k); if (!v || !v.id) save(k, v = { id: crypto.randomUUID(), at: Date.now() }); return v.id; };
 const myName = () => nameOk(load('play:name')) || nameOk(mystar.name);
-const hi = () => { if (side && side !== 'X') send({ t: 'hi', id: seatId(), n: myName(), s: mystar.n }); };
+const hi = () => { if (studio.key) return send({ t: 'hi', live: studio.key }); if (side && side !== 'X') send({ t: 'hi', id: seatId(), n: myName(), s: mystar.n }); };
 const hostStar = () => { if (game.seats[0].star !== mystar.n) setLudo({ ...game, seats: game.seats.map((x, i) => i ? x : { ...x, star: mystar.n }) }); };
 const people = () => [...fans(), ...(live() ? [{ id: link2.id, name: link2.name, star: link2.star, dc }] : [])];
 const seatAt = id => id && mine && mine.ids ? mine.ids.indexOf(id) : -1;
@@ -559,10 +559,11 @@ const call = { mic: null, cam: null, his: { mic: false, cam: false, ok: false },
 const calling = () => call.his.mic || call.his.cam;
 const shareCall = () => { if (side !== 'W') send({ t: 'av', mic: !!call.mic, cam: !!call.cam, ok: call.ok }); };
 const patch = () => { // put my microphone and camera on the line, or take them off
-  if (!pc) return;
+  airPatch();
+  if (!pc || side === 'W') return;
   for (const t of pc.getTransceivers()) {
     const mine = t.receiver.track.kind === 'audio' ? call.mic : call.cam;
-    t.sender.replaceTrack(call.his.ok ? mine : null).then(() => { const p = t.sender.getParameters(); if (mine && mine.kind === 'video' && p.encodings && p.encodings[0]) { p.encodings[0].maxBitrate = 450000; return t.sender.setParameters(p); } }).catch(() => {});
+    t.sender.replaceTrack(call.his.ok ? mine : null).then(() => { const p = t.sender.getParameters(); if (mine && mine.kind === 'video' && p.encodings && p.encodings[0]) { p.encodings[0].maxBitrate = 600000; return t.sender.setParameters(p); } }).catch(() => {});
   }
 };
 const openLines = () => { const all = pc.getTransceivers(); if (!all.length) return; for (const t of all) t.direction = 'sendrecv'; call.stream = new MediaStream(all.map(t => t.receiver.track)); patch(); };
@@ -578,10 +579,54 @@ const flip = async k => { // turn my microphone or camera on or off
   call.busy = k; paint();
   try {
     if (!navigator.mediaDevices) throw Error();
-    const got = await navigator.mediaDevices.getUserMedia(k === 'mic' ? { audio: { echoCancellation: true, noiseSuppression: true } } : { video: { width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 20, max: 24 }, facingMode: 'user' } }), t = got.getTracks()[0];
+    const got = await navigator.mediaDevices.getUserMedia(k === 'mic' ? { audio: { echoCancellation: true, noiseSuppression: true } } : { video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 20, max: 24 }, facingMode: 'user' } }), t = got.getTracks()[0];
     if (gone || side === 'W') { t.stop(); } else { call[k] = t; t.onended = () => { mute(k); patch(); shareCall(); paint(); }; call.ok = true; call.no = false; patch(); shareCall(); }
   } catch (e) { call.oops = e.name === 'NotAllowedError' ? 'Your ' + what + ' is blocked. Allow it in your browser’s settings for this site, then try again.' : e.name === 'NotFoundError' ? 'No ' + what + ' found on this device.' : 'Your ' + what + ' couldn’t start. Another app may be using it.'; }
   call.busy = ''; paint();
+};
+
+// ---------- streaming. One player makes a private link to a page built for OBS. That page joins like a watcher but knows a secret key,
+// so the host's browser also sends it the call: each player's camera and voice only if that player said yes. The server never sees the key.
+const air = { key: '', by: '', say: true, mine: null, his: null, on: false };
+const airOk = s => air.by === s || (s === side ? air.mine : air.his) === true;
+const keyOk = k => typeof k === 'string' && /^[a-f0-9]{32}$/.test(k);
+const shareAir = () => { if (air.by === side) send({ t: 'air', key: air.key, say: air.say }); else if (air.key) send({ t: 'airok', key: air.key, ok: air.mine }); };
+const keepAir = () => save('ttt:' + room + ':air', { key: air.by === side ? air.key : '', say: air.say, side, at: Date.now() });
+const goLive = () => { Object.assign(air, { key: crypto.randomUUID().replaceAll('-', ''), by: side, his: null, on: false }); keepAir(); shareAir(); airPatch(); paint(); };
+const goOff = () => { const by = air.by; Object.assign(air, { key: '', by: '', mine: null, his: null, on: false }); if (by === side) { send({ t: 'air', key: '' }); keepAir(); } airPatch(); paint(); };
+const airSay = v => { air.say = v; keepAir(); shareAir(); airPatch(); paint(); };
+const airAnswer = ok => { air.mine = ok; shareAir(); airPatch(); paint(); };
+const hearAir = m => {
+  if (m.t === 'air') {
+    if (m.key === '') { if (air.by === other(side)) goOff(); return; }
+    if (!keyOk(m.key) || (air.by === side && air.key)) return;
+    if (m.key !== air.key) Object.assign(air, { key: m.key, by: other(side), mine: null, his: null, on: false });
+    air.say = !!m.say;
+  } else if (m.t === 'airok') { if (air.by !== side || m.key !== air.key) return; air.his = m.ok === true ? true : m.ok === false ? false : null; }
+  else if (side === 'O') air.on = !!m.on;
+  airPatch(); paint();
+};
+const airPatch = () => { // host only: keep every stream page up to date
+  if (side !== 'X') return;
+  const theirs = k => { const t = pc && live() && pc.getTransceivers().find(t => t.receiver.track.kind === k); return t ? t.receiver.track : null; };
+  const X = airOk('X') ? { mic: call.mic, cam: call.cam } : {}, O = airOk('O') && call.ok ? { mic: call.his.mic && theirs('audio'), cam: call.his.cam && theirs('video') } : {};
+  let on = false;
+  for (const f of crowd.values()) if (f.want && f.dc.readyState === 'open') {
+    const match = f.want === air.key;
+    if (match) { on = true; f.met = true; if (!f.lines && !isLudo()) { f.lines = ['audio', 'video', 'audio', 'video'].map(k => f.pc.addTransceiver(k, { direction: 'sendonly' })); f.pc.setLocalDescription().then(() => f.dc.send(JSON.stringify({ t: 'up', d: f.pc.localDescription }))).catch(() => dropFan(f.w)); } }
+    (f.lines || []).forEach((t, i) => t.sender.replaceTrack(match && [X.mic, X.cam, O.mic, O.cam][i] || null).catch(() => {}));
+    if (match) f.dc.send(JSON.stringify({ t: 'look', X: !!X.cam, O: !!O.cam, say: air.say })); else if (f.met) { f.dc.send('{"t":"end"}'); f.want = 'x'; f.met = false; }
+  }
+  if (on !== air.on) { air.on = on; cast(); paint(); }
+  send({ t: 'airon', on });
+};
+// ...and the stream page's end
+const studio = { key: '', X: false, O: false, say: true, films: {}, sounds: [], ended: false };
+const studioHear = async m => {
+  if (m.t === 'up') { await pc.setRemoteDescription(m.d); const t = pc.getTransceivers().map(t => t.receiver.track); studio.sounds = [t[0], t[2]].map(x => new MediaStream([x])); studio.films = { X: new MediaStream([t[1]]), O: new MediaStream([t[3]]) }; await pc.setLocalDescription(); send({ t: 'up', d: pc.localDescription }); }
+  else if (m.t === 'look') { studio.X = !!m.X; studio.O = !!m.O; studio.say = !!m.say; studio.ended = false; }
+  else { studio.X = studio.O = false; studio.ended = true; }
+  paint();
 };
 
 // ---------- link between the two browsers
@@ -591,16 +636,16 @@ const stuck = () => { if (!live()) { ui.fault = 'Couldn’t connect you two'; ui
 // the audience: player X sends the game to each watcher over their own link
 const crowd = new Map(); let shown = '';
 const tag = id => isLudo() && seatAt(id) >= 0 ? game.seats[seatAt(id)].name : undefined;
-const fans = () => [...crowd.values()].filter(f => f.dc && f.dc.readyState === 'open');
+const fans = () => [...crowd.values()].filter(f => f.dc && f.dc.readyState === 'open'), seated = () => fans().filter(f => !f.want).length;
 const toCrowd = m => { const s = JSON.stringify(m); for (const f of fans()) try { f.dc.send(s); } catch {} };
-const scene = () => ({ t: 'show', game, last, n: { X: game.g === 'sudoku' ? filled() : 0, O: pal }, up: live(), c: fans().length, stars: isLudo() ? undefined : { X: mystar, O: stars.O } });
+const scene = () => ({ t: 'show', game, last, n: { X: game.g === 'sudoku' ? filled() : 0, O: pal }, up: live(), c: seated(), air: air.on, stars: isLudo() ? undefined : { X: mystar, O: stars.O } });
 const cast = () => { if (side !== 'X' || !game) return; if (isLudo()) return castLudo(); if (!crowd.size) return; const m = scene(), s = JSON.stringify(m); if (s !== shown) { shown = s; toCrowd(m); } };
-const headcount = () => { ui.crowd = fans().length; send({ t: 'crowd', n: ui.crowd }); cast(); paint(); };
-const dropFan = w => { const f = crowd.get(w); if (!f) return; crowd.delete(w); f.pc.onconnectionstatechange = f.pc.onicecandidate = f.dc.onclose = null; f.pc.close(); headcount(); };
+const headcount = () => { ui.crowd = seated(); send({ t: 'crowd', n: ui.crowd }); cast(); paint(); };
+const dropFan = w => { const f = crowd.get(w); if (!f) return; crowd.delete(w); f.pc.onconnectionstatechange = f.pc.onicecandidate = f.dc.onclose = null; f.pc.close(); headcount(); if (f.want) airPatch(); };
 const seatFan = async (w, ice, n = 0) => {
   if (side !== 'X' || typeof w !== 'string') return;
   dropFan(w);
-  const f = { k: crypto.randomUUID(), q: [], at: 0, pc: new RTCPeerConnection({ iceServers: ice, certificates: certs }) }, tellFan = m => { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ ...m, to: w, k: f.k })); };
+  const f = { w, k: crypto.randomUUID(), q: [], at: 0, pc: new RTCPeerConnection({ iceServers: ice, certificates: certs }) }, tellFan = m => { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ ...m, to: w, k: f.k })); };
   crowd.set(w, f);
   f.pc.onicecandidate = e => { if (e.candidate) tellFan({ t: 'ice', c: e.candidate }); };
   f.pc.onconnectionstatechange = () => { if (f.pc.connectionState === 'failed') dropFan(w); };
@@ -610,6 +655,8 @@ const seatFan = async (w, ice, n = 0) => {
   f.dc.onmessage = e => {
     let m; try { m = JSON.parse(e.data); } catch { return; }
     if (m.t === 'ping') f.dc.send('{"t":"pong"}');
+    else if (m.t === 'hi' && m.live !== undefined) { if (keyOk(m.live)) { f.want = m.live; headcount(); airPatch(); } }
+    else if (f.want) { if (m.t === 'up' && f.lines) f.pc.setRemoteDescription(m.d).then(airPatch).catch(() => {}); }
     else if (m.t === 'hi' || m.t === 'act') { if (m.t === 'hi') f.name = nameOk(m.n); ludoHear(f, m); }
     else if (m.t === 'chat' && line1(m.x) && Date.now() - f.at > 700) { f.at = Date.now(); const c = { t: 'chat', x: line1(m.x), by: 'a', n: isLudo() ? tag(f.id) : f.name }; hearChat(c.x, 'a', c.n); send(c); for (const o of fans()) if (o !== f) o.dc.send(JSON.stringify(c)); }
   };
@@ -631,6 +678,7 @@ const see = async m => {
     if (game.rank.length > k) party();
     return draw();
   }
+  ui.air = !!m.air;
   if (m.stars) stars = { X: starOk(m.stars.X), O: starOk(m.stars.O) };
   const fresh = !game, before = won();
   game = clean(m.game); last = Number.isInteger(m.last) ? m.last : -1;
@@ -641,20 +689,20 @@ const see = async m => {
 const watch = c => {
   c.onopen = () => { clearTimeout(timer); heard = Date.now(); hi(); draw(); };
   c.onclose = draw;
-  c.onmessage = e => { heard = Date.now(); let m; try { m = JSON.parse(e.data); } catch { return; } inbox = inbox.then(() => m.t === 'chat' ? hearChat(m.x, ['X', 'O'].includes(m.by) ? m.by : 'a', m.n) : m.t === 'show' ? see(m) : null).catch(() => {}); };
+  c.onmessage = e => { heard = Date.now(); let m; try { m = JSON.parse(e.data); } catch { return; } inbox = inbox.then(() => studio.key && ['up', 'look', 'end'].includes(m.t) ? studioHear(m) : m.t === 'chat' ? hearChat(m.x, ['X', 'O'].includes(m.by) ? m.by : 'a', m.n) : m.t === 'show' ? see(m) : null).catch(() => {}); };
 };
-const reset = s => { hangUp(); side = s; game = mine = null; chat = []; met = false; ui.screen = 'play'; ui.crowd = 0; ui.show = { n: {}, up: false }; paint(); };
+const reset = s => { hangUp(); if (air.key) goOff(); side = s; game = mine = null; chat = []; met = false; ui.screen = 'play'; ui.crowd = 0; ui.show = { n: {}, up: false }; paint(); };
 const takeSeat = () => { reset('O'); drop(); if (ws) ws.close(); };
 const wire = c => {
   dc = c;
   if (side === 'W') return watch(c);
   c.onopen = () => {
-    clearTimeout(timer); met = true; heard = Date.now(); ui.screen = 'play'; shareStar(); shareCall();
+    clearTimeout(timer); met = true; heard = Date.now(); ui.screen = 'play'; shareStar(); shareCall(); shareAir(); airPatch();
     if (game) { if (game.g === 'sudoku' && !mine.t0) mine.t0 = Date.now(); send({ t: 'sync', game }); if (game.g === 'sudoku') send({ t: 'prog', n: filled(), round: game.round }); keep(); }
     if (side === 'X') { link2.id = link2.name = ''; link2.star = 0; headcount(); } else hi();
     draw();
   };
-  c.onclose = () => { call.his = { mic: false, cam: false, ok: false }; draw(); };
+  c.onclose = () => { call.his = { mic: false, cam: false, ok: false }; airPatch(); draw(); };
   c.onmessage = e => {
     heard = Date.now();
     let m; try { m = JSON.parse(e.data); } catch { return; }
@@ -664,6 +712,7 @@ const wire = c => {
   const take = m => {
     if (m.t === 'star') { stars[other(side)] = starOk(m); cast(); paint(); return; }
     if (m.t === 'av') { if (!isLudo()) hearCall(m); return; }
+    if (['air', 'airok', 'airon'].includes(m.t)) { if (!isLudo()) hearAir(m); return; }
     if (m.t === 'hi' || m.t === 'act') { if (side === 'X') { if (m.t === 'hi') link2.name = nameOk(m.n); ludoHear(link2, m); } }
     else if (m.t === 'show') { if (side === 'O') return see(m); }
     else if (m.t === 'chat') { if (!isLudo() && (side === 'X' || m.by !== 'a')) return; const n = side === 'X' ? tag(link2.id) : m.n; hearChat(m.x, side === 'O' && m.by === 'a' ? 'a' : '', n); if (side === 'X') toCrowd({ t: 'chat', x: line1(m.x), by: 'O', n }); }
@@ -726,7 +775,7 @@ const leave = why => { gone = true; hangUp(); drop(); if (ws) ws.close(); histor
 const hold = s => navigator.locks ? new Promise(done => navigator.locks.request('ttt:' + room + ':' + s, { ifAvailable: true }, l => { done(!!l); return l ? new Promise(() => {}) : null; }).catch(() => done(true))) : Promise.resolve(true);
 const enter = async (code, start) => {
   mode = 'room'; room = code; side = ''; gone = false;
-  for (const s of start || load('ttt:' + room + ':X') ? ['X', 'O'] : ['O']) if (await hold(s)) { side = s; break; }
+  for (const s of studio.key ? [] : start || load('ttt:' + room + ':X') ? ['X', 'O'] : ['O']) if (await hold(s)) { side = s; break; }
   if (!side) side = 'W';
   pid = load('ttt:me'); if (!pid) { pid = crypto.randomUUID(); save('ttt:me', pid); }
   const old = load('ttt:' + room + ':' + side);
@@ -737,8 +786,10 @@ const enter = async (code, start) => {
   if (isLudo() && side === 'X') { if (start || !mine || !Array.isArray(mine.ids) || mine.ids.length !== game.seats.length) mine = { ids: ['host', ...Array.from({ length: game.seats.length - 1 }, () => 'gone')] }; ui.me = 0; }
   if (game && game.g === 'sudoku') seat();
   met = !start && !!game && (game.g === 'ludo' ? true : game.g === 'sudoku' ? !!mine.t0 : boardy(game) ? !!game.m || game.round > 1 : game.seq > 0);
+  const was1 = load('ttt:' + room + ':air');
+  if (was1 && was1.side === side && keyOk(was1.key)) Object.assign(air, { key: was1.key, by: side, say: !!was1.say });
   if (game) keep();
-  if (location.hash !== '#' + room) history.replaceState(null, '', '/play#' + room);
+  if (!studio.key && location.hash !== '#' + room) history.replaceState(null, '', '/play#' + room);
   show(met || side !== 'X' || isLudo() ? 'play' : 'wait'); dial();
 };
 const host = g => { const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', r = crypto.getRandomValues(new Uint8Array(5)); enter([...r].map(x => A[x % 32]).join(''), g); };
@@ -756,9 +807,9 @@ const who = s => s === side ? 'You' : named(s) || (side === 'W' ? 'Player ' + (s
 const they = s => named(s) || (side === 'W' ? 'Player ' + (s === 'X' ? 1 : 2) : 'Your friend');
 const wins = s => s === side ? 'You win!' : they(s) + ' wins';
 const turns = s => s === side ? 'Your turn' : they(s) + '’s turn';
-const camOn = s => side !== 'W' && !isLudo() && live() && (s === side ? !!call.cam : call.ok && call.his.cam);
+const camOn = s => studio.key ? studio[s] && !!studio.films[s] : side !== 'W' && !isLudo() && live() && (s === side ? !!call.cam : call.ok && call.his.cam);
 const Film = ({ s }) => { // the picture only: sound is played by Dock, which stays put when a new round starts
-  const el = React.useRef(null), own = s === side, src = React.useMemo(() => own ? new MediaStream([call.cam]) : call.stream, [own ? call.cam : call.stream]);
+  const el = React.useRef(null), own = s === side, src = React.useMemo(() => studio.key ? studio.films[s] : own ? new MediaStream([call.cam]) : call.stream, [studio.key ? studio.films[s] : own ? call.cam : call.stream]);
   React.useEffect(() => { el.current.srcObject = src; el.current.play().catch(() => {}); }, [src]);
   return h('video', { ref: el, playsInline: true, autoPlay: true, muted: true, className: own ? 'own' : '', 'aria-label': own ? 'Your camera' : 'Your friend’s camera' });
 };
@@ -908,7 +959,7 @@ const ChessGame = () => {
 const SudokuShow = () => { // the audience sees the puzzle and the race, never anyone's answers
   const w = champ(), blanks = [...game.puz].filter(c => c === '.').length;
   return h('section', null, h('div', { className: 'info' }, h('span', null, LEVELS.find(l => l.value === game.lv).label + ' Sudoku'), h('span', null, 'Round ' + game.round)),
-    h('div', { className: 'race' }, ['X', 'O'].map(s => h(Progress.Root, { key: s, className: 'prog wide' + (s === 'O' ? ' friend' : ''), value: w === s ? blanks : Math.min(blanks, ui.show.n[s]), max: blanks }, h(Progress.Label, { className: 'whose' }, h(StarPic, { n: (starOf(s) || {}).n }), h('span', null, who(s))), h(Progress.Track, { className: 'track' }, h(Progress.Indicator, { className: 'fill' })), h('b', null, game[s] + (w === s ? 1 : 0))))),
+    h(Faces), h('div', { className: 'race' }, ['X', 'O'].map(s => h(Progress.Root, { key: s, className: 'prog wide' + (s === 'O' ? ' friend' : ''), value: w === s ? blanks : Math.min(blanks, ui.show.n[s]), max: blanks }, h(Progress.Label, { className: 'whose' }, h(StarPic, { n: (starOf(s) || {}).n }), h('span', null, who(s))), h(Progress.Track, { className: 'track' }, h(Progress.Indicator, { className: 'fill' })), h('b', null, game[s] + (w === s ? 1 : 0))))),
     h('p', { id: 'say', 'aria-live': 'polite' }, ui.fault || (w ? wins(w) + ' in ' + clock(game[w === 'X' ? 'tx' : 'to']) : linked() ? 'The race is on' : waiting())),
     h('div', { id: 'grid', role: 'img', 'aria-label': 'The puzzle they are solving' }, [...game.puz].map((c, i) => h('span', { key: i, className: 'sq given' + (i % 9 === 2 || i % 9 === 5 ? ' r3' : '') + ([2, 5].includes(Math.floor(i / 9)) ? ' b3' : '') }, c === '.' ? '' : c))));
 };
@@ -1004,7 +1055,7 @@ const ShogiGame = () => {
   const hand = col => h('div', { className: 'hand', role: 'group', 'aria-label': (col === me ? 'Your' : 'Their') + ' captured pieces' }, [...'RBGSNLP'].map(t => {
     const n = c.hand(col)[t] || 0, mine1 = col === me && my;
     return n ? h(Button, { key: t, className: 'held' + (mine1 && at === t + '*' ? ' pick' : ''), disabled: !mine1, 'aria-label': n + ' ' + KOMA[t][0] + (mine1 ? ', tap to drop one' : ''), onClick: () => setAt(at === t + '*' ? '' : t + '*') }, h(Koma, { t, c: col, down: col === foe, kanji }), n > 1 && h('b', null, n)) : null;
-  }), !Object.values(c.hand(col)).some(Boolean) && h('small', null, col === me ? 'Pieces you capture wait here' : 'Nothing captured yet'));
+  }), !Object.values(c.hand(col)).some(Boolean) && h('small', null, col === me && side !== 'W' ? 'Pieces you capture wait here' : 'Nothing captured yet'));
   const draws = game.D + (w === 'D' ? 1 : 0), asking = ask && c.get(ask.slice(0, 2));
   return h('section', { className: 'chess' }, h('div', { className: 'score' }, Player('X'), h('small', null, draws ? draws + (draws === 1 ? ' draw' : ' draws') : 'vs'), Player('O')),
     h('p', { id: 'say', 'aria-live': 'polite' }, ui.fault || why || (!up ? waiting() : (check ? 'Check! ' : '') + turns(turnOf()))),
@@ -1075,7 +1126,7 @@ const Ludo = () => {
         return ok ? h(Button, { key: o.i + '-' + o.j, className: 'pawn go', style, 'aria-label': 'Move piece ' + (o.j + 1) + (o.v < 0 ? ' out' : ', ' + (H - o.v) + ' steps from home'), onClick: () => act('go', o.j) }, h(Spark, { n: g.seats[o.i].star })) : h('span', { key: o.i + '-' + o.j, className: 'pawn', style }, h(Spark, { n: g.seats[o.i].star }));
       })),
     g.st === 'done' ? h('div', { className: 'done' }, h('ol', { className: 'podium' }, g.rank.map(i => h('li', { key: i }, h('span', { className: 'lstar', style: { borderColor: HUES[i] } }, h(StarPic, { n: g.seats[i].star })), g.seats[i].name ), i === me && h('span', { className: 'sr' }, ' (you)'))), side === 'X' ? h(Button, { className: 'btn', onClick: ludoLobby }, 'Play again') : h('p', { className: 'small' }, 'The host can start another game.'))
-      : h('div', { className: 'roll' }, h(Button, { className: 'dice' + (my && !g.roll ? ' on' : ''), disabled: !my || !!g.roll, focusableWhenDisabled: true, 'aria-label': my && !g.roll ? 'Roll the dice' : 'Dice showing ' + (g.die || 'nothing yet'), onClick: () => act('roll') }, h('span', { key: g.die + '-' + (g.roll ? g.seq : 'x'), className: g.roll ? 'spin' : '' }, h(Die, { v: g.die || 1, hue: my && !g.roll ? '#fff4ec' : HUES[g.turn] })), my && !g.roll && 'Roll'), h('p', { role: 'status' }, g.note || (me < 0 ? 'You’re watching' : g.need < g.seats[0].pos.length ? 'First to get ' + (g.need === 1 ? 'a piece' : g.need) + ' home wins' : ''))),
+      : h('div', { className: 'roll' }, h(Button, { className: 'dice' + (my && !g.roll ? ' on' : ''), disabled: !my || !!g.roll, focusableWhenDisabled: true, 'aria-label': my && !g.roll ? 'Roll the dice' : 'Dice showing ' + (g.die || 'nothing yet'), onClick: () => act('roll') }, h('span', { key: g.die + '-' + (g.roll ? g.seq : 'x'), className: g.roll ? 'spin' : '' }, h(Die, { v: g.die || 1, hue: my && !g.roll ? '#fff4ec' : HUES[g.turn] })), my && !g.roll && 'Roll'), h('p', { role: 'status' }, g.note || (me < 0 ? (studio.key ? '' : 'You’re watching') : g.need < g.seats[0].pos.length ? 'First to get ' + (g.need === 1 ? 'a piece' : g.need) + ' home wins' : ''))),
     h('ul', { className: 'folk' + (g.seats.length > 4 ? ' many' : '') }, g.seats.map((x, i) => h('li', { key: i, className: (g.st === 'play' && i === g.turn ? 'on' : '') + (x.on ? '' : ' off') }, h('span', { className: 'lstar', style: { borderColor: HUES[i] } }, h(StarPic, { n: g.seats[i].star })), h('span', null, x.name ), i === me && h('span', { className: 'sr' }, ' (you)'), h('b', null, g.rank.includes(i) ? ['1st', '2nd', '3rd'][g.rank.indexOf(i)] : x.pos.filter(v => v === H).length + '/' + g.need)))));
 };
 const PACE = [{ value: 0, label: 'Automatic length' }, { value: 4, label: 'Classic, 4 pieces each' }, { value: 2, label: 'Quick, 2 pieces each' }, { value: 1, label: 'Blitz, 1 piece each' }];
@@ -1112,15 +1163,43 @@ const Sound = () => {
 // the bar at the bottom: microphone, camera and comments, with invites and new comments popping up above it
 const Dock = () => {
   const call2 = canCall(), him = they(other(side)), short = named(other(side)) || 'your friend', his = calling(), invite = call2 && his && !call.ok && !call.no, on = call2 && live() && call.ok && (his || call.mic || call.cam);
-  const people1 = ui.crowd > 0 ? ui.crowd + ' watching' : '', note = on ? (!call.his.ok ? 'Waiting for ' + short + ' to join. ' : call.his.mic ? 'Talking with ' + short + '. ' : him + ' is muted. ') + 'Watchers here can’t see or hear it.' : isLudo() ? '' : side === 'W' ? 'You’re in the audience' + (ui.crowd > 1 ? ' with ' + (ui.crowd - 1) + (ui.crowd > 2 ? ' others' : ' other') : '') : people1;
+  const people1 = ui.crowd > 0 ? ui.crowd + ' watching' : '', note = on ? (!call.his.ok ? 'Waiting for ' + short + ' to join. ' : call.his.mic ? 'Talking with ' + short + '. ' : him + ' is muted. ') + (air.on ? (airOk(side) ? 'You’re live on the stream.' : 'You’re not on the stream.') : 'Watchers here can’t see or hear it.') : isLudo() ? '' : side === 'W' ? 'You’re in the audience' + (ui.crowd > 1 ? ' with ' + (ui.crowd - 1) + (ui.crowd > 2 ? ' others' : ' other') : '') : [people1, air.on && 'live on a stream'].filter(Boolean).join(', ');
   const key1 = (k, name) => h(Toggle, { key: k, className: 'dkey', pressed: !!call[k], disabled: !live() && !call[k], 'aria-label': (k === 'mic' ? 'Microphone' : 'Camera') + (call[k] ? ', on' : ', off'), onPressedChange: () => flip(k) }, h(Icon, { k, off: !call[k] }), name);
   return h(React.Fragment, null,
     h('div', { className: 'pops' },
       call2 && call.oops && h('div', { className: 'pop1', role: 'alert' }, h('p', null, call.oops), h(Button, { className: 'btn alt', onClick: () => { call.oops = ''; paint(); } }, 'OK')),
+      call2 && air.by === other(side) && air.mine === null && h('div', { className: 'pop1' }, h('p', { role: 'status' }, him + ' wants to stream this game. Show your camera and voice on the stream?', h('small', null, 'The board and names show either way.')), h(Button, { className: 'btn alt', onClick: () => airAnswer(false) }, 'No'), h(Button, { className: 'btn', onClick: () => airAnswer(true) }, 'Yes')),
       invite && h('div', { className: 'pop1' }, h('p', { role: 'status' }, him + (call.his.cam ? ' turned on their camera' : ' wants to talk')), h(Button, { className: 'btn alt', onClick: () => { call.no = true; paint(); } }, 'Not now'), h(Button, { className: 'btn', onClick: joinCall }, 'Join')),
       on && his && h(Sound), h(Peek)),
     h('div', { className: 'dock' }, note && h('p', { role: 'status' }, note),
       h('div', { className: 'keys' }, call2 && [key1('mic', 'Mic'), key1('cam', 'Camera')], h(Comments), on && h(Button, { className: 'dkey end', onClick: () => { hangUp(); paint(); } }, h(Icon, { k: 'end' }), 'Leave call'))));
+};
+const airLink = () => location.origin + '/play#live-' + room + '-' + air.key;
+const canAir = () => ui.screen === 'play' && mode === 'room' && !!game && side !== 'W' && (!isLudo() || side === 'X');
+const StreamBox = () => {
+  const [copied, setCopied] = React.useState(''), mineToo = !air.key || air.by === side, him = they(other(side)), lone = isLudo();
+  const copy = async () => { try { await navigator.clipboard.writeText(airLink()); setCopied('Copied'); } catch { setCopied('Press and hold the link to copy it'); } setTimeout(() => setCopied(''), 3000); };
+  return h(Dialog.Root, null, h(Dialog.Trigger, { className: 'golive' + (air.on ? ' on' : '') }, h('i'), air.on ? 'Live' : 'Stream'),
+    h(Dialog.Portal, null, h(Dialog.Backdrop, { className: 'back' }), h(Dialog.Popup, { className: 'dlg wide' }, h(Dialog.Title, null, mineToo ? 'Stream this game' : him + ' is streaming this game'),
+      !mineToo ? h(React.Fragment, null, h(Dialog.Description, null, 'The board, names and audience comments can be seen by anyone watching. Your camera and voice only join if you turn this on.'),
+        h(Toggle, { className: 'btn alt', pressed: air.mine === true, onPressedChange: airAnswer }, air.mine ? 'You’re on the stream' : 'Show my camera and voice'))
+      : !air.key ? h(React.Fragment, null, h(Dialog.Description, null, 'Get a page made for streaming, with a big board' + (lone ? '' : ', both cameras') + ', names and comments. Add it to OBS on a computer, then go live on YouTube, Twitch or anywhere else.'), h(Button, { className: 'btn', onClick: goLive }, 'Make my stream link'))
+      : h(React.Fragment, null, h(Dialog.Description, { render: h('div') }, h('ol', { className: 'steps' }, h('li', null, 'In OBS, add a Browser source.'), h('li', null, 'Paste this link, and set the size to 1920 by 1080.'), !lone && h('li', null, 'Tick “Control audio via OBS” so viewers hear you both.'))),
+        h('p', { className: 'link1' }, airLink()), h(Button, { className: 'btn', onClick: copy }, copied || 'Copy stream link'),
+        h('p', { className: 'small' }, lone ? 'Anyone with this link can watch the game.' : 'Keep this link private. Anyone who has it can see and hear your call.'),
+        h(Toggle, { className: 'btn alt', pressed: air.say, onPressedChange: airSay }, air.say ? 'Comments show on the stream' : 'Comments are hidden'),
+        h('p', { role: 'status', className: 'small' }, (air.on ? 'Your stream page is connected. ' : 'Waiting for your stream page to open. ') + (lone || !live() ? '' : air.his === true ? him + ' agreed to be on it.' : air.his === false ? him + ' doesn’t want their camera or voice on it.' : him + ' hasn’t answered yet, so only you will show.')),
+        h(Button, { className: 'btn alt', onClick: goOff }, 'Stop and delete this link')),
+      h(Dialog.Close, { className: 'btn alt' }, 'Close'))));
+};
+// the page OBS shows: a fixed 1280 by 720 picture, scaled to fit
+const Voice = ({ stream }) => { const el = React.useRef(null); React.useEffect(() => { el.current.srcObject = stream; el.current.play().catch(() => {}); }, [stream]); return h('audio', { ref: el, autoPlay: true }); };
+const Studio = () => {
+  const [size, setSize] = React.useState(1);
+  React.useEffect(() => { const fit = () => setSize(Math.min(innerWidth / 1280, innerHeight / 720)); fit(); addEventListener('resize', fit); return () => removeEventListener('resize', fit); }, []);
+  return h('main', { className: 'studio' + (game ? ' g-' + game.g : ''), style: { transform: 'translate(-50%,-50%) scale(' + size + ')' } }, studio.sounds.map((x, i) => h(Voice, { key: i, stream: x })),
+    studio.ended || !game ? h('section', { className: 'blank' }, h('p', null, studio.ended ? 'This stream link has ended' : 'Waiting for the game')) : h(Stage),
+    h('div', { className: 'side' }, studio.say && !studio.ended && h('div', { className: 'msgs' }, chat.slice(-4).map(c => h('p', { key: c.id || c.x }, h('small', null, c.n || (c.by === 'a' ? 'Audience' : who(c.by))), h('span', null, c.x)))), h('p', { className: 'brand' }, h('b', { lang: 'hi' }, 'विश्व'), 'vishwa.cc/play')));
 };
 const Play = () => h(React.Fragment, null,
   h(Stage),
@@ -1142,13 +1221,15 @@ const Comments = () => {
     h(Dialog.Portal, null, h(Dialog.Backdrop, { className: 'back thin' }), h(Dialog.Popup, { className: 'sheet', style: room },
       h('div', { className: 'info' }, h(Dialog.Title, null, 'Comments'), h(Dialog.Close, { className: 'btn alt' }, 'Close')),
       h(ScrollArea.Root, { className: 'area' }, h(ScrollArea.Viewport, { className: 'view', ref: view }, h(ScrollArea.Content, null, h('div', { className: 'msgs', role: 'log', 'aria-label': 'Messages' }, chat.length ? chat.map((c, i) => h('p', { key: i, className: c.me ? 'me' : '' }, c.n && !c.me ? h('small', null, c.n) : c.by ? h('small', null, c.by === 'a' ? 'Audience' : who(c.by)) : h('span', { className: 'sr' }, c.me ? 'You: ' : 'Friend: '), c.x)) : h('small', null, canWrite() ? 'No comments yet. Write the first one.' : 'Comments from the audience show up here.')))), h(ScrollArea.Scrollbar, { className: 'bar' }, h(ScrollArea.Thumb, { className: 'thumb' }))),
+      side === 'W' && ui.air && h('p', { className: 'small' }, 'This game is on a live stream, so your comment may show there.'),
       canWrite() && h(Form, { className: 'row', onSubmit: e => { e.preventDefault(); if (sendChat(text)) setText(''); } }, h(Input, { className: 'inp', 'aria-label': 'Comment', placeholder: up ? 'Write a comment' : isLudo() ? 'Nobody else is here yet' : 'Reconnecting', maxLength: 300, autoComplete: 'off', enterKeyHint: 'send', value: text, onValueChange: v => setText(v) }), h(Button, { type: 'submit', className: 'btn', disabled: !up || !text.trim(), focusableWhenDisabled: true }, 'Send')))));
 };
 const Peek = () => h('div', { role: 'status', className: 'peek' }, ui.peek && h(Button, { onClick: () => { ui.chat = true; ui.unread = 0; ui.peek = ''; paint(); } }, ui.peek));
 const App = () => {
   const [, set] = React.useState(0);
   paint = () => set(n => n + 1);
-  return h(React.Fragment, null, h('header', null, h('a', { href: '/', className: 'logo', lang: 'hi', 'aria-label': 'Vishwa, home' }, 'विश्व'), ui.screen !== 'home' && h('div', { className: 'nav' }, h('a', { href: '/play' }, 'All games'))), h('main', { className: ui.screen === 'play' && game ? 'on ' + (mode === 'room' ? 'docked ' : '') + 'g-' + game.g : '' }, h({ home: Home, wait: Wait, play: Play }[ui.screen])));
+  if (studio.key) return h(Studio);
+  return h(React.Fragment, null, h('header', null, h('a', { href: '/', className: 'logo', lang: 'hi', 'aria-label': 'Vishwa, home' }, 'विश्व'), ui.screen !== 'home' && h('div', { className: 'nav' }, canAir() && h(StreamBox), h('a', { href: '/play' }, 'All games'))), h('main', { className: ui.screen === 'play' && game ? 'on ' + (mode === 'room' ? 'docked ' : '') + 'g-' + game.g : '' }, h({ home: Home, wait: Wait, play: Play }[ui.screen])));
 };
 createRoot(document.getElementById('app')).render(h(App));
 ready();
@@ -1156,4 +1237,5 @@ ready();
 addEventListener('hashchange', () => location.reload());
 try { for (const k of Object.keys(localStorage)) if (/^ttt:.{5}:/.test(k) && Date.now() - ((load(k) || {}).at || 0) > 6048e5) localStorage.removeItem(k); } catch {}
 const start = location.hash.slice(1);
-if (start === 'solo') solo(); else if (/^[A-HJ-NP-Z2-9]{5}$/.test(start.toUpperCase())) enter(start.toUpperCase());
+const reel = /^live-([A-HJ-NP-Z2-9]{5})-([a-f0-9]{32})$/.exec(start);
+if (reel) { studio.key = reel[2]; enter(reel[1]); } else if (start === 'solo') solo(); else if (/^[A-HJ-NP-Z2-9]{5}$/.test(start.toUpperCase())) enter(start.toUpperCase());
