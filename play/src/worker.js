@@ -33,7 +33,7 @@ async function iceServers(env) {
   } catch (e) { console.error('TURN login failed', String(e)); return stun; }
 }
 
-// A room only introduces browsers to each other. It never sees or stores the game.
+// A room introduces browsers to each other. If they can't link up directly, it also passes their messages on ('data'), and never stores them.
 // The first two people play (X and O). Everyone after that is audience (W) and is introduced to X.
 const HOLD = 30000; // a player who drops out keeps their seat this long
 export class Room extends DurableObject {
@@ -72,11 +72,11 @@ export class Room extends DurableObject {
   all(side) { return this.ctx.getWebSockets().filter(w => w.readyState === 1 && w.deserializeAttachment()?.side === side); }
   one(side) { return this.all(side)[0]; }
   webSocketMessage(ws, text) {
-    if (typeof text !== 'string' || text.length > 20000) return ws.close(1009, 'too big');
+    if (typeof text !== 'string' || text.length > 60000) return ws.close(1009, 'too big');
     let m;
     try { m = JSON.parse(text); } catch { return; }
     const { side, id } = ws.deserializeAttachment() || {};
-    if (!side || !['offer', 'answer', 'ice'].includes(m?.t)) return;
+    if (!side || !['offer', 'answer', 'ice', 'data'].includes(m?.t)) return;
     if (side === 'W') this.one('X')?.send(JSON.stringify({ ...m, from: id }));
     else if (side === 'X' && m.to) this.all('W').find(w => w.deserializeAttachment().id === m.to)?.send(text);
     else this.one(side === 'X' ? 'O' : 'X')?.send(JSON.stringify({ ...m, from: undefined }));

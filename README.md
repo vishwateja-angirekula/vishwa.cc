@@ -29,7 +29,7 @@ The `.js.txt` files are ordinary browser JavaScript. The ending tells Wrangler t
 
 ## How the games work
 
-A room introduces two browsers to each other, then they talk over WebRTC. The server never sees moves, comments or calls. In two-player games both browsers check the rules; in Ludo the host's browser runs the game. Anyone extra becomes the audience.
+A room introduces two browsers to each other, then they talk over WebRTC. If that link is slow or blocked, the room passes moves and comments between them until a direct link works, and never stores them. Calls only ever use WebRTC. In two-player games both browsers check the rules; in Ludo the host's browser runs the game. Anyone extra becomes the audience.
 
 Each player appears as their own star. Its shape, colour and planets come from their visitor number, with the same recipe in `site` and `play` (`tests/stars.test.mjs` keeps the two in step).
 
