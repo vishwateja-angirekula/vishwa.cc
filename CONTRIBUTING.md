@@ -11,6 +11,7 @@ Merging into `main` publishes to vishwa.cc, so only merge what's ready for visit
 
 - Never show players how they're connected (no "connected through Cloudflare" text).
 - Buttons, menus, dialogs, tabs and inputs come from [Base UI](https://base-ui.com), not hand-made or browser defaults.
+- Pool shots are worked out separately in each browser and must match exactly. The physics may only use `+ - * /` and `Math.sqrt`, never `sin`, `cos` or random numbers.
 - In two-player games the audience writes comments and the players don't chat. Players can turn on voice and video, which start off, send nothing until the other player joins, and are never sent to the audience. The one exception is a player's own stream page (for OBS), which needs a secret key and shows each player's camera and voice only if that player agreed.
 - Everything has to work on a 320px wide phone.
 - Show the loading screen until a page is ready.
